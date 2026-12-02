@@ -9,6 +9,7 @@ uv sync
 ```
 
 Ensure the same audio file is available on every node (for example `blinkmoth.mp3`).
+Install etcd separately and make sure the `etcd` command is available on your `PATH`.
 
 ## Project Structure
 
@@ -29,7 +30,14 @@ src/sync_music_player/
 
 ## Usage
 
-Run `etcd` in a separate terminal for a local demo. Its default client endpoint is `127.0.0.1:2379`. Start two players from the project directory:
+For a local demo, start etcd in a third terminal and leave it running while you test:
+
+```bash
+# Terminal 3 (etcd)
+etcd
+```
+
+Its default client endpoint is `127.0.0.1:2379`. Start both players from the project directory in terminals 1 and 2:
 
 ```bash
 # Terminal 1
