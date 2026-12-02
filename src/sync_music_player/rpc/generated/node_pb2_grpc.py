@@ -44,6 +44,11 @@ class NodeServiceStub:
                 request_serializer=node__pb2.PlayRequest.SerializeToString,
                 response_deserializer=node__pb2.PlayResponse.FromString,
                 _registered_method=True)
+        self.Stop = channel.unary_unary(
+                '/sync_player_package.NodeService/Stop',
+                request_serializer=node__pb2.StopRequest.SerializeToString,
+                response_deserializer=node__pb2.StopResponse.FromString,
+                _registered_method=True)
         self.Health = channel.unary_unary(
                 '/sync_player_package.NodeService/Health',
                 request_serializer=node__pb2.HealthRequest.SerializeToString,
@@ -61,6 +66,12 @@ class NodeServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def Play(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def Stop(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -84,6 +95,11 @@ def add_NodeServiceServicer_to_server(servicer, server):
                     servicer.Play,
                     request_deserializer=node__pb2.PlayRequest.FromString,
                     response_serializer=node__pb2.PlayResponse.SerializeToString,
+            ),
+            'Stop': grpc.unary_unary_rpc_method_handler(
+                    servicer.Stop,
+                    request_deserializer=node__pb2.StopRequest.FromString,
+                    response_serializer=node__pb2.StopResponse.SerializeToString,
             ),
             'Health': grpc.unary_unary_rpc_method_handler(
                     servicer.Health,
@@ -145,6 +161,33 @@ class NodeService:
             '/sync_player_package.NodeService/Play',
             node__pb2.PlayRequest.SerializeToString,
             node__pb2.PlayResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Stop(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/sync_player_package.NodeService/Stop',
+            node__pb2.StopRequest.SerializeToString,
+            node__pb2.StopResponse.FromString,
             options,
             channel_credentials,
             insecure,

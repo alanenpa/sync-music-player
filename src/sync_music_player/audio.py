@@ -10,6 +10,7 @@ class AudioPlayer:
         self._no_audio = no_audio           # --no-audio flag disables audio playback
         self._mixer_initialized = False  
         self._pending_task = None
+        self._playback_lock = asyncio.Lock()
 
     def setup_audio(self):
         """Tries to initialize mixer if audio is enabled and not already initialized."""
@@ -26,19 +27,24 @@ class AudioPlayer:
         """Helper function to cancel and await any pending scheduled playback task."""
         if self._pending_task is not None and not self._pending_task.done():
             self._pending_task.cancel()
-            try:
-                await self._pending_task
-            except asyncio.CancelledError:
-                pass
+            await asyncio.gather(self._pending_task, return_exceptions=True)
         self._pending_task = None
 
     async def schedule_play(self, track_path, delay_s):
         resolved = Path(track_path)
         if not resolved.is_file():
             raise FileNotFoundError(f"Audio file not found: '{track_path}'")
-        await self._cancel_scheduled_play()
-        logging.info(f"Scheduled playback: track={track_path} delay_ms={delay_s * 1000.0:.1f}")
-        self._pending_task = asyncio.create_task(self._play_after_delay(str(resolved), delay_s))
+        async with self._playback_lock:
+            await self._cancel_scheduled_play()
+            logging.info(f"Scheduled playback: track={track_path} delay_ms={delay_s * 1000.0:.1f}")
+            self._pending_task = asyncio.create_task(self._play_after_delay(str(resolved), delay_s))
+
+    async def stop_playback(self):
+        async with self._playback_lock:
+            await self._cancel_scheduled_play()
+            if self._mixer_initialized:
+                pygame.mixer.music.stop()
+            logging.info("Playback stopped")
 
     async def _play_after_delay(self, track_path, delay_s):
         try:

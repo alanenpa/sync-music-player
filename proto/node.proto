@@ -5,6 +5,7 @@ package sync_player_package;
 service NodeService {
   rpc Ping(PingRequest) returns (PingResponse);
   rpc Play(PlayRequest) returns (PlayResponse);
+  rpc Stop(StopRequest) returns (StopResponse);
   rpc Health(HealthRequest) returns (HealthResponse);
 }
 
@@ -25,6 +26,15 @@ message PlayRequest {
 }
 
 message PlayResponse {
+  bool accepted = 1;
+  string message = 2;
+}
+
+message StopRequest {
+  string sender_id = 1;
+}
+
+message StopResponse {
   bool accepted = 1;
   string message = 2;
 }

@@ -19,7 +19,8 @@ def parse_peers(specs):
 
 async def run(node):
     await node.start()
-    print("Commands: play <file>, status, quit")
+    commands = "Commands: play <file>, stop, status, quit"
+    print(commands)
     try:
         while True:
             try:
@@ -45,8 +46,16 @@ async def run(node):
                         print(f"  - {peer_id}: [{'OK' if ok else 'FAIL'}] {msg}")
                 except Exception as exc:
                     print(f"Play failed: {exc}")
+            elif cmd == "stop" and len(parts) == 1:
+                try:
+                    outcomes = await node.broadcast_stop()
+                    print("Local playback stopped.")
+                    for peer_id, (ok, msg) in outcomes.items():
+                        print(f"  - {peer_id}: [{'OK' if ok else 'FAIL'}] {msg}")
+                except Exception as exc:
+                    print(f"Stop failed: {exc}")
             else:
-                print("Commands: play <file>, status, quit")
+                print(commands)
     finally:
         await node.shutdown()
 

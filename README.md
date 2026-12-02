@@ -43,6 +43,7 @@ Add `--no-audio` to run without initializing `pygame.mixer`.
 
 - `play <track_path>` — Broadcast synchronized playback from the leader.
   - `play blinkmoth.mp3` for the default test file.
+- `stop` — Stop current or scheduled playback on the leader and its peers.
 - `status` — Show node state, active peer connections, and peer health.
 - `quit` / `exit` — Shut down the node gracefully.
 

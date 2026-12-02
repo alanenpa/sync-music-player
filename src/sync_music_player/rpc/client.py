@@ -2,7 +2,7 @@ import logging
 import time
 import grpc
 
-from sync_music_player.rpc.generated.node_pb2 import PingRequest, PlayRequest, HealthRequest
+from sync_music_player.rpc.generated.node_pb2 import HealthRequest, PingRequest, PlayRequest, StopRequest
 from sync_music_player.rpc.generated import node_pb2_grpc
 
 class RpcClient:
@@ -42,6 +42,11 @@ class RpcClient:
         logging.info(f"Sending Play command: peer={peer_id} track={track_path} start_at={start_at:.3f}")
         resp = await self._call(peer_id, peer_addr, "Play", PlayRequest(sender_id=sender_id, track_path=track_path, start_at_unix=start_at))
         logging.info(f"Play response: peer={peer_id} accepted={resp.accepted} message={resp.message}")
+        return (resp.accepted, resp.message)
+
+    async def stop(self, peer_id, peer_addr, sender_id):
+        logging.info(f"Sending Stop command: peer={peer_id}")
+        resp = await self._call(peer_id, peer_addr, "Stop", StopRequest(sender_id=sender_id))
         return (resp.accepted, resp.message)
 
     async def health(self, peer_id, peer_addr, sender_id):

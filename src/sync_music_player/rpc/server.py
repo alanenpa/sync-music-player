@@ -3,16 +3,17 @@ import time
 
 import grpc
 
-from sync_music_player.rpc.generated.node_pb2 import HealthResponse, PingResponse, PlayResponse
+from sync_music_player.rpc.generated.node_pb2 import HealthResponse, PingResponse, PlayResponse, StopResponse
 from sync_music_player.rpc.generated import node_pb2_grpc
 
 
 class RpcServer(node_pb2_grpc.NodeServiceServicer):
-    def __init__(self, node_id, role, listen_address, on_play):
+    def __init__(self, node_id, role, listen_address, on_play, *, on_stop=None):
         self.node_id = node_id
         self.role = role
         self.listen_address = listen_address
         self._on_play = on_play
+        self._on_stop = on_stop
         self._server = None
 
     async def Ping(self, request, context):
@@ -25,6 +26,13 @@ class RpcServer(node_pb2_grpc.NodeServiceServicer):
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid PlayRequest.")
         accepted, message = await self._on_play(request.track_path, request.start_at_unix)
         return PlayResponse(accepted=accepted, message=message)
+
+    async def Stop(self, request, context):
+        logging.info(f"Received Stop command: from={request.sender_id or 'unknown'}")
+        if self._on_stop is None:
+            await context.abort(grpc.StatusCode.UNIMPLEMENTED, "Playback stop is unavailable.")
+        await self._on_stop()
+        return StopResponse(accepted=True, message="Playback stopped")
 
     async def Health(self, request, context):
         logging.info(f"Received Health check: from={request.sender_id or 'unknown'}")

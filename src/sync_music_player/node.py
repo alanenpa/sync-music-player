@@ -18,7 +18,10 @@ class MusicSyncNode:
         self.client = RpcClient()
         self.clock = ClockSync()
         self.audio = AudioPlayer(no_audio=no_audio)
-        self.server = RpcServer(node_id, role, listen_address, self.handle_play)
+        self.server = RpcServer(
+            node_id, role, listen_address, self.handle_play,
+            on_stop=self.audio.stop_playback,
+        )
         self._sync_task = None
 
     async def start(self):
@@ -56,9 +59,22 @@ class MusicSyncNode:
         await self.audio.schedule_play(track_path, self.clock.delay_until(start_at))
         logging.info(f"Broadcasting Play: track={track_path} start_at={start_at:.3f} peers={len(self.peers)}")
 
-        # Send Play command to all peers in "self.peers" dictionary
+        outcomes = await self._broadcast(self.client.play, track_path, start_at)
+        accepted = sum(1 for ok, _ in outcomes.values() if ok)
+        logging.info(f"Broadcast Play summary: track={track_path} accepted={accepted}/{len(outcomes)}")
+        return outcomes
+
+    async def broadcast_stop(self):
+        if self.role != "leader":
+            raise PermissionError(f"Node '{self.node_id}' is not the leader.")
+
+        await self.audio.stop_playback()
+        logging.info(f"Broadcasting Stop: peers={len(self.peers)}")
+        return await self._broadcast(self.client.stop)
+
+    async def _broadcast(self, send, *args):
         tasks = {
-            peer_id: asyncio.create_task(self.client.play(peer_id, peer_addr, self.node_id, track_path, start_at))
+            peer_id: asyncio.create_task(send(peer_id, peer_addr, self.node_id, *args))
             for peer_id, peer_addr in self.peers.items()
         }
         outcomes = {}
@@ -69,8 +85,6 @@ class MusicSyncNode:
             except Exception as exc:
                 outcomes[peer_id] = (False, str(exc))
 
-        accepted = sum(1 for ok, _ in outcomes.values() if ok)
-        logging.info(f"Broadcast Play summary: track={track_path} accepted={accepted}/{len(tasks)}")
         return outcomes
 
     async def check_health(self):
