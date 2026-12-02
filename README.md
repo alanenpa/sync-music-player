@@ -1,6 +1,6 @@
 # Sync Music Player
 
-Distributed synchronized music player built with Python, `grpcio`, and `pygame`. Consensus mechanism between nodes is on the pipeline. 
+Distributed synchronized music player built with Python, `grpcio`, and `pygame`. Players share playback state through etcd's gRPC API and use direct gRPC connections for peer health checks.
 
 ## Setup
 
@@ -13,45 +13,49 @@ Ensure the same audio file is available on every node (for example `blinkmoth.mp
 ## Project Structure
 
 ```text
-proto/node.proto       # gRPC service and message definitions
+proto/                 # etcd playback and direct peer health definitions
 scripts/
-└── generate_proto.py  # Compiles node.proto into src/sync_music_player/rpc/generated/
+└── generate_proto.py  # Compiles protobufs into src/sync_music_player/rpc/generated/
 src/sync_music_player/
 ├── cli.py             # CLI flags and interactive command loop
 ├── node.py            # MusicSyncNode orchestrator
-├── clock.py           # Ping-based clock offset synchronization
+├── etcd_playback.py   # Publish and watch shared playback state
 ├── audio.py           # Scheduled playback via pygame.mixer
 └── rpc/
-    ├── client.py      # Persistent gRPC channels and RPC calls
-    ├── server.py      # NodeService gRPC handlers and server lifecycle
+    ├── client.py      # Direct peer health requests
+    ├── server.py      # Direct peer health endpoint
     └── generated/     # Generated protobuf/gRPC modules
 ```
 
 ## Usage
 
-```bash
-# Terminal 1 (Leader)
-uv run sync-music-player --id node-1 --listen 127.0.0.1:6000 --role leader --peers node-2=127.0.0.1:6001
+Run `etcd` in a separate terminal for a local demo. Its default client endpoint is `127.0.0.1:2379`. Start two players from the project directory:
 
-# Terminal 2 (Follower)
-uv run sync-music-player --id node-2 --listen 127.0.0.1:6001 --role follower --peers node-1=127.0.0.1:6000
+```bash
+# Terminal 1
+uv run sync-music-player --id node-1 --listen 127.0.0.1:6000 --peers node-2=127.0.0.1:6001 --etcd-endpoints 127.0.0.1:2379
+
+# Terminal 2
+uv run sync-music-player --id node-2 --listen 127.0.0.1:6001 --peers node-1=127.0.0.1:6000 --etcd-endpoints 127.0.0.1:2379
 ```
 
 Add `--no-audio` to run without initializing `pygame.mixer`.
 
+Use the same `--etcd-key` across a playback group (default `/sync-player/playback/current`). Multiple addresses after `--etcd-endpoints` should point to members of the same etcd cluster. Players on different hosts need synchronized system clocks and matching audio paths. The etcd and peer connections use plaintext gRPC on a trusted network.
+
 ### Interactive Commands
 
-- `play <track_path>` — Broadcast synchronized playback from the leader.
+- `play <track_path>` — Publish a track from any player with a five-second lead time.
   - `play blinkmoth.mp3` for the default test file.
-- `stop` — Stop current or scheduled playback on the leader and its peers.
-- `status` — Show node state, active peer connections, and peer health.
+- `stop` — Stop current or scheduled playback across the group.
+- `status` — Show the local etcd watch connection and query configured peers directly for their watch status and response time.
 - `quit` / `exit` — Shut down the node gracefully.
 
-Followers synchronize their clock automatically every 30 seconds. Logs are written to `logs/<node_id>.log`.
+The latest published command takes precedence. Reconnecting players read the latest value and skip expired starts. Logs are written to `logs/<node_id>.log`.
 
 ## Regenerating gRPC Stubs
 
-If `proto/node.proto` changes, regenerate the stubs with:
+If a file under `proto/` changes, regenerate the stubs with:
 
 ```bash
 uv run python scripts/generate_proto.py

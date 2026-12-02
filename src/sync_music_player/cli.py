@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 import sys
 
+from sync_music_player.etcd_playback import DEFAULT_KEY
 from sync_music_player.node import MusicSyncNode
 
 
@@ -18,10 +19,10 @@ def parse_peers(specs):
 
 
 async def run(node):
-    await node.start()
     commands = "Commands: play <file>, stop, status, quit"
-    print(commands)
     try:
+        await node.start()
+        print(commands)
         while True:
             try:
                 # Read user input without blocking the event loop
@@ -29,7 +30,7 @@ async def run(node):
             except EOFError:
                 await asyncio.Future()  # In case of ctrl + D or uninteractive terminal, wait for a signal to exit gracefully
 
-            parts = line.split()
+            parts = line.split(maxsplit=1)
             if not parts:
                 continue
             cmd = parts[0].lower()
@@ -37,21 +38,21 @@ async def run(node):
             if cmd in ("quit", "exit"):
                 break
             if cmd == "status":
-                print(f"Node '{node.node_id}' | role={node.role} offset={node.clock.offset_s * 1000:.2f}ms peers={node.client.active_peers()}")
-                for peer_id, res in (await node.check_health()).items(): # check_health request for each peer
-                    print(f"  - {peer_id}: {res}")
+                endpoint = node.watching_endpoint
+                watch = f"watching via {endpoint}" if endpoint else "connecting"
+                print(f"Node '{node.node_id}' | etcd {watch} | key={node.etcd_key}")
+                for peer_id, health in (await node.check_peers()).items():
+                    print(f"  - {peer_id}: {health}")
             elif cmd == "play" and len(parts) >= 2:
                 try:
-                    for peer_id, (ok, msg) in (await node.broadcast_play(parts[1])).items():
-                        print(f"  - {peer_id}: [{'OK' if ok else 'FAIL'}] {msg}")
+                    revision = await node.publish_play(parts[1])
+                    print(f"Play published to etcd at revision {revision}.")
                 except Exception as exc:
                     print(f"Play failed: {exc}")
             elif cmd == "stop" and len(parts) == 1:
                 try:
-                    outcomes = await node.broadcast_stop()
-                    print("Local playback stopped.")
-                    for peer_id, (ok, msg) in outcomes.items():
-                        print(f"  - {peer_id}: [{'OK' if ok else 'FAIL'}] {msg}")
+                    revision = await node.publish_stop()
+                    print(f"Stop published to etcd at revision {revision}.")
                 except Exception as exc:
                     print(f"Stop failed: {exc}")
             else:
@@ -61,13 +62,17 @@ async def run(node):
 
 
 def main():
-    parser = ArgumentParser(prog="sync-music-player", description="Synchronized distributed music player over gRPC.")
+    parser = ArgumentParser(prog="sync-music-player", description="Synchronized music player using etcd over gRPC.")
     parser.add_argument("--id", required=True, help="Unique node ID (e.g., node-1).")
-    parser.add_argument("--listen", required=True, help="Listen address (e.g., 0.0.0.0:6000).")
-    parser.add_argument("--peers", nargs="*", default=[], help="Peers in 'id=host:port' form.")
-    parser.add_argument("--role", choices=["leader", "follower"], default="follower", help="Node role (default: follower).")
+    parser.add_argument("--listen", required=True, help="Listen address for direct peer health checks.")
+    parser.add_argument("--peers", nargs="*", default=[], help="Players to query directly in status, in 'id=host:port' form.")
+    parser.add_argument("--etcd-endpoints", required=True, nargs="+", metavar="HOST:PORT", help="etcd v3 client endpoints.")
+    parser.add_argument("--etcd-key", default=DEFAULT_KEY, help="Shared etcd key for this playback group.")
     parser.add_argument("--no-audio", action="store_true", help="Disable pygame audio initialization.")
     args = parser.parse_args()
+
+    if not args.etcd_key.strip():
+        parser.error("--etcd-key must not be blank")
 
     try:
         peers = parse_peers(args.peers)
@@ -79,7 +84,10 @@ def main():
     logging.basicConfig(filename=log_path, level=logging.INFO, format="%(levelname)s: %(message)s")
     print(f"Logging to {log_path}")
 
-    node = MusicSyncNode(args.id, args.listen, args.role, peers, no_audio=args.no_audio)
+    node = MusicSyncNode(
+        args.id, args.listen, peers, etcd_endpoints=args.etcd_endpoints,
+        no_audio=args.no_audio, etcd_key=args.etcd_key,
+    )
     try:
         asyncio.run(run(node))
     except KeyboardInterrupt:

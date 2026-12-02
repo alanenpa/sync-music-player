@@ -34,21 +34,6 @@ class NodeServiceStub:
         Args:
             channel: A grpc.Channel.
         """
-        self.Ping = channel.unary_unary(
-                '/sync_player_package.NodeService/Ping',
-                request_serializer=node__pb2.PingRequest.SerializeToString,
-                response_deserializer=node__pb2.PingResponse.FromString,
-                _registered_method=True)
-        self.Play = channel.unary_unary(
-                '/sync_player_package.NodeService/Play',
-                request_serializer=node__pb2.PlayRequest.SerializeToString,
-                response_deserializer=node__pb2.PlayResponse.FromString,
-                _registered_method=True)
-        self.Stop = channel.unary_unary(
-                '/sync_player_package.NodeService/Stop',
-                request_serializer=node__pb2.StopRequest.SerializeToString,
-                response_deserializer=node__pb2.StopResponse.FromString,
-                _registered_method=True)
         self.Health = channel.unary_unary(
                 '/sync_player_package.NodeService/Health',
                 request_serializer=node__pb2.HealthRequest.SerializeToString,
@@ -59,24 +44,6 @@ class NodeServiceStub:
 class NodeServiceServicer:
     """Missing associated documentation comment in .proto file."""
 
-    def Ping(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def Play(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def Stop(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
     def Health(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -86,21 +53,6 @@ class NodeServiceServicer:
 
 def add_NodeServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
-            'Ping': grpc.unary_unary_rpc_method_handler(
-                    servicer.Ping,
-                    request_deserializer=node__pb2.PingRequest.FromString,
-                    response_serializer=node__pb2.PingResponse.SerializeToString,
-            ),
-            'Play': grpc.unary_unary_rpc_method_handler(
-                    servicer.Play,
-                    request_deserializer=node__pb2.PlayRequest.FromString,
-                    response_serializer=node__pb2.PlayResponse.SerializeToString,
-            ),
-            'Stop': grpc.unary_unary_rpc_method_handler(
-                    servicer.Stop,
-                    request_deserializer=node__pb2.StopRequest.FromString,
-                    response_serializer=node__pb2.StopResponse.SerializeToString,
-            ),
             'Health': grpc.unary_unary_rpc_method_handler(
                     servicer.Health,
                     request_deserializer=node__pb2.HealthRequest.FromString,
@@ -116,87 +68,6 @@ def add_NodeServiceServicer_to_server(servicer, server):
  # This class is part of an EXPERIMENTAL API.
 class NodeService:
     """Missing associated documentation comment in .proto file."""
-
-    @staticmethod
-    def Ping(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/sync_player_package.NodeService/Ping',
-            node__pb2.PingRequest.SerializeToString,
-            node__pb2.PingResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def Play(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/sync_player_package.NodeService/Play',
-            node__pb2.PlayRequest.SerializeToString,
-            node__pb2.PlayResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def Stop(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/sync_player_package.NodeService/Stop',
-            node__pb2.StopRequest.SerializeToString,
-            node__pb2.StopResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
 
     @staticmethod
     def Health(request,

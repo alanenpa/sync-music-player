@@ -1,115 +1,113 @@
 import asyncio
+import json
 import logging
+import math
+from pathlib import Path
 import time
 
+import grpc
+
 from sync_music_player.audio import AudioPlayer
-from sync_music_player.clock import ClockSync
+from sync_music_player.etcd_playback import DEFAULT_KEY, EtcdPlayback
 from sync_music_player.rpc import RpcClient, RpcServer
 
-# This file connects all components of a node
+
 class MusicSyncNode:
-    def __init__(self, node_id, listen_address, role, peers, no_audio=False, lead_time=2.0, sync_interval=30.0):
+    def __init__(
+        self, node_id, listen_address, peers, *, etcd_endpoints,
+        no_audio=False, lead_time=5.0, etcd_key=DEFAULT_KEY,
+    ):
         self.node_id = node_id
-        self.listen_address = listen_address
-        self.role = role
         self.peers = dict(peers)
+        self.etcd_endpoints = tuple(etcd_endpoints)
+        if not self.etcd_endpoints:
+            raise ValueError("At least one etcd endpoint is required")
+        self.etcd_key = etcd_key
         self.lead_time = lead_time
-        self.sync_interval = sync_interval
-        self.client = RpcClient()
-        self.clock = ClockSync()
         self.audio = AudioPlayer(no_audio=no_audio)
-        self.server = RpcServer(
-            node_id, role, listen_address, self.handle_play,
-            on_stop=self.audio.stop_playback,
-        )
-        self._sync_task = None
+        self._peer_client = RpcClient()
+        self._peer_server = RpcServer(node_id, listen_address, self._playback_ready)
+        self._etcd = None
+        self._watch_task = None
+
+    @property
+    def watching_endpoint(self):
+        return self._etcd.watching_endpoint if self._etcd is not None else None
+
+    def _playback_ready(self):
+        return self.watching_endpoint is not None
 
     async def start(self):
-        logging.info(f"Starting node: id={self.node_id} role={self.role} listen={self.listen_address} peers={len(self.peers)}")
+        logging.info("Starting node: id=%s etcd=%s key=%s", self.node_id, self.etcd_endpoints, self.etcd_key)
         self.audio.setup_audio()
-        await self.server.start()
-        if self.role == "follower" and self.peers:
-            self._sync_task = asyncio.create_task(self._sync_time_to_leader_loop())
+        await self._peer_server.start()
+        self._etcd = EtcdPlayback(self.etcd_endpoints, self.etcd_key)
+        self._watch_task = asyncio.create_task(self._etcd.follow(self.apply_playback))
 
-    async def _sync_time_to_leader_loop(self):
-        peer_id, peer_addr = next(iter(self.peers.items()))
-        while True:
+    async def check_peers(self):
+        async def check(peer_id, address):
             try:
-                await self.clock.sync(self.client, peer_id, peer_addr, self.node_id)
-            except Exception as exc:
-                logging.error(f"Clock sync failed: {exc}")
-            await asyncio.sleep(self.sync_interval)
+                response, rtt_ms = await self._peer_client.health(address, self.node_id)
+            except grpc.aio.AioRpcError as exc:
+                return peer_id, f"unreachable ({exc.code().name})"
+            if response.node_id != peer_id:
+                return peer_id, f"unexpected node ID {response.node_id!r} at {address}"
+            state = "watching etcd" if response.healthy else "connecting to etcd"
+            return peer_id, f"reachable, {state} ({rtt_ms:.1f} ms)"
 
-    async def handle_play(self, track_path, start_at):
-        """For follower. Handle a Play command received from the leader node."""
-        delay_s = self.clock.delay_until(start_at)
+        results = await asyncio.gather(*(check(peer_id, address) for peer_id, address in self.peers.items()))
+        return dict(results)
+
+    async def publish_play(self, track_path):
+        if not Path(track_path).is_file():
+            raise FileNotFoundError(f"Audio file not found: '{track_path}'")
+        return await self._etcd.publish({
+            "action": "play",
+            "track_path": track_path,
+            "start_at_unix": time.time() + self.lead_time,
+        })
+
+    async def publish_stop(self):
+        return await self._etcd.publish({"action": "stop"})
+
+    async def apply_playback(self, value):
+        if value is None:
+            await self.audio.stop_playback()
+            return
+
+        try:
+            command = json.loads(value)
+            action = command["action"]
+            if action == "stop":
+                await self.audio.stop_playback()
+                return
+            if action != "play":
+                raise ValueError(f"Unknown playback action: {action!r}")
+            track_path = command["track_path"]
+            start_at = command["start_at_unix"]
+            if not isinstance(track_path, str) or not track_path.strip() or "\0" in track_path:
+                raise ValueError("Invalid track path")
+            if type(start_at) not in (int, float) or not math.isfinite(start_at):
+                raise ValueError("Invalid start time")
+        except (ValueError, KeyError, TypeError, OverflowError) as exc:
+            logging.warning("Ignoring invalid etcd playback state: %s", exc)
+            return
+
+        delay_s = start_at - time.time()
+        if delay_s <= 0:
+            logging.info("Skipping expired etcd playback: track=%s start_at=%.3f", track_path, start_at)
+            return
         try:
             await self.audio.schedule_play(track_path, delay_s)
-        except FileNotFoundError as exc:
-            return (False, str(exc))
-        return (True, f"Scheduled in {delay_s * 1000.0:.1f} ms")
-
-    async def broadcast_play(self, track_path):
-        """For Leader. Broadcast a Play command to all peers and schedule local playback."""
-        if self.role != "leader":
-            raise PermissionError(f"Node '{self.node_id}' is not the leader.")
-
-        start_at = time.time() + self.lead_time
-        # Schedule leader playback with "lead_time" delay
-        await self.audio.schedule_play(track_path, self.clock.delay_until(start_at))
-        logging.info(f"Broadcasting Play: track={track_path} start_at={start_at:.3f} peers={len(self.peers)}")
-
-        outcomes = await self._broadcast(self.client.play, track_path, start_at)
-        accepted = sum(1 for ok, _ in outcomes.values() if ok)
-        logging.info(f"Broadcast Play summary: track={track_path} accepted={accepted}/{len(outcomes)}")
-        return outcomes
-
-    async def broadcast_stop(self):
-        if self.role != "leader":
-            raise PermissionError(f"Node '{self.node_id}' is not the leader.")
-
-        await self.audio.stop_playback()
-        logging.info(f"Broadcasting Stop: peers={len(self.peers)}")
-        return await self._broadcast(self.client.stop)
-
-    async def _broadcast(self, send, *args):
-        tasks = {
-            peer_id: asyncio.create_task(send(peer_id, peer_addr, self.node_id, *args))
-            for peer_id, peer_addr in self.peers.items()
-        }
-        outcomes = {}
-        # Wait for tasks to complete and log the results
-        for peer_id, task in tasks.items():
-            try:
-                outcomes[peer_id] = await task
-            except Exception as exc:
-                outcomes[peer_id] = (False, str(exc))
-
-        return outcomes
-
-    async def check_health(self):
-        # Send Health check to all peers in "self.peers" dictionary
-        tasks = {
-            peer_id: asyncio.create_task(self.client.health(peer_id, peer_addr, self.node_id))
-            for peer_id, peer_addr in self.peers.items()
-        }
-        results = {}
-        for peer_id, task in tasks.items():
-            try:
-                results[peer_id] = await task
-            except Exception as exc:
-                results[peer_id] = exc
-        return results
+        except (OSError, ValueError) as exc:
+            logging.warning("Could not schedule etcd playback: %s", exc)
 
     async def shutdown(self):
-        logging.info(f"Shutting down node: id={self.node_id}")
-        if self._sync_task is not None:
-            self._sync_task.cancel()
-            try:
-                await self._sync_task
-            except asyncio.CancelledError:
-                pass
-        await self.server.stop()
+        await self._peer_server.stop()
+        await self._peer_client.close()
+        if self._watch_task is not None:
+            self._watch_task.cancel()
+            await asyncio.gather(self._watch_task, return_exceptions=True)
+        if self._etcd is not None:
+            await self._etcd.close()
         await self.audio.close_audio()
-        await self.client.close_all()
-        logging.info(f"Node shutdown complete: id={self.node_id}")

@@ -1,0 +1,65 @@
+syntax = "proto3";
+package etcdserverpb;
+
+// Wire-compatible subset of the etcd v3 API.
+// https://github.com/etcd-io/etcd/blob/v3.6.0/api/etcdserverpb/rpc.proto
+service KV {
+  rpc Range(RangeRequest) returns (RangeResponse);
+  rpc Put(PutRequest) returns (PutResponse);
+}
+
+service Watch {
+  rpc Watch(stream WatchRequest) returns (stream WatchResponse);
+}
+
+message ResponseHeader {
+  int64 revision = 3;
+}
+
+message PlaybackKeyValue {
+  int64 mod_revision = 3;
+  bytes value = 5;
+}
+
+message PlaybackEvent {
+  enum Type {
+    PUT = 0;
+    DELETE = 1;
+  }
+  Type type = 1;
+  PlaybackKeyValue kv = 2;
+}
+
+message RangeRequest {
+  bytes key = 1;
+}
+
+message RangeResponse {
+  ResponseHeader header = 1;
+  repeated PlaybackKeyValue kvs = 2;
+}
+
+message PutRequest {
+  bytes key = 1;
+  bytes value = 2;
+}
+
+message PutResponse {
+  ResponseHeader header = 1;
+}
+
+message WatchCreateRequest {
+  bytes key = 1;
+  int64 start_revision = 3;
+}
+
+message WatchRequest {
+  WatchCreateRequest create_request = 1;
+}
+
+message WatchResponse {
+  bool created = 3;
+  bool canceled = 4;
+  string cancel_reason = 6;
+  repeated PlaybackEvent events = 11;
+}

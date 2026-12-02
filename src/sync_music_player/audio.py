@@ -31,13 +31,14 @@ class AudioPlayer:
         self._pending_task = None
 
     async def schedule_play(self, track_path, delay_s):
+        deadline = asyncio.get_running_loop().time() + delay_s
         resolved = Path(track_path)
         if not resolved.is_file():
             raise FileNotFoundError(f"Audio file not found: '{track_path}'")
         async with self._playback_lock:
             await self._cancel_scheduled_play()
             logging.info(f"Scheduled playback: track={track_path} delay_ms={delay_s * 1000.0:.1f}")
-            self._pending_task = asyncio.create_task(self._play_after_delay(str(resolved), delay_s))
+            self._pending_task = asyncio.create_task(self._play_at(str(resolved), deadline))
 
     async def stop_playback(self):
         async with self._playback_lock:
@@ -46,10 +47,11 @@ class AudioPlayer:
                 pygame.mixer.music.stop()
             logging.info("Playback stopped")
 
-    async def _play_after_delay(self, track_path, delay_s):
+    async def _play_at(self, track_path, deadline):
         try:
             if self._mixer_initialized:
                 pygame.mixer.music.load(track_path)
+            delay_s = deadline - asyncio.get_running_loop().time()
             if delay_s > 0:
                 await asyncio.sleep(delay_s)
             if self._mixer_initialized:
