@@ -9,7 +9,6 @@ uv sync
 ```
 
 Ensure the same audio file is available on every node (for example `blinkmoth.mp3`).
-Install etcd separately and make sure the `etcd` command is available on your `PATH`.
 
 ## Project Structure
 
@@ -30,24 +29,17 @@ src/sync_music_player/
 
 ## Usage
 
-For a local demo, start etcd in a third terminal and leave it running while you test:
-
-```bash
-# Terminal 3 (etcd)
-etcd
-```
-
-Its default client endpoint is `127.0.0.1:2379`. Start both players from the project directory in terminals 1 and 2:
+Run `etcd` in a separate terminal for a local demo (install required). Its default client endpoint is `127.0.0.1:2379`. Start two players from the project directory:
 
 ```bash
 # Terminal 1
-uv run sync-music-player --id node-1 --listen 127.0.0.1:6000 --peers node-2=127.0.0.1:6001 --etcd-endpoints 127.0.0.1:2379
+uv run sync-music-player --id node-1 --role leader --listen 127.0.0.1:6000 --peers node-2=127.0.0.1:6001 --etcd-endpoints 127.0.0.1:2379
 
 # Terminal 2
 uv run sync-music-player --id node-2 --listen 127.0.0.1:6001 --peers node-1=127.0.0.1:6000 --etcd-endpoints 127.0.0.1:2379
 ```
 
-Add `--no-audio` to run without initializing `pygame.mixer`.
+Players without `--role` flag default to follower. Add `--no-audio` to run without initializing `pygame.mixer`.
 
 Use the same `--etcd-key` across a playback group (default `/sync-player/playback/current`). Multiple addresses after `--etcd-endpoints` should point to members of the same etcd cluster. Players on different hosts need synchronized system clocks and matching audio paths. The etcd and peer connections use plaintext gRPC on a trusted network.
 

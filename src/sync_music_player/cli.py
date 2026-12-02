@@ -40,7 +40,7 @@ async def run(node):
             if cmd == "status":
                 endpoint = node.watching_endpoint
                 watch = f"watching via {endpoint}" if endpoint else "connecting"
-                print(f"Node '{node.node_id}' | etcd {watch} | key={node.etcd_key}")
+                print(f"Node '{node.node_id}' | role={node.role} | etcd {watch} | key={node.etcd_key}")
                 for peer_id, health in (await node.check_peers()).items():
                     print(f"  - {peer_id}: {health}")
             elif cmd == "play" and len(parts) >= 2:
@@ -64,6 +64,8 @@ async def run(node):
 def main():
     parser = ArgumentParser(prog="sync-music-player", description="Synchronized music player using etcd over gRPC.")
     parser.add_argument("--id", required=True, help="Unique node ID (e.g., node-1).")
+    parser.add_argument("--role", choices=["leader", "follower"], default="follower",
+                        help="Manually assigned playback role (default: follower).")
     parser.add_argument("--listen", required=True, help="Listen address for direct peer health checks.")
     parser.add_argument("--peers", nargs="*", default=[], help="Players to query directly in status, in 'id=host:port' form.")
     parser.add_argument("--etcd-endpoints", required=True, nargs="+", metavar="HOST:PORT", help="etcd v3 client endpoints.")
@@ -85,7 +87,7 @@ def main():
     print(f"Logging to {log_path}")
 
     node = MusicSyncNode(
-        args.id, args.listen, peers, etcd_endpoints=args.etcd_endpoints,
+        args.id, args.listen, peers, etcd_endpoints=args.etcd_endpoints, role=args.role,
         no_audio=args.no_audio, etcd_key=args.etcd_key,
     )
     try:

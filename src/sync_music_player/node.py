@@ -14,10 +14,13 @@ from sync_music_player.rpc import RpcClient, RpcServer
 
 class MusicSyncNode:
     def __init__(
-        self, node_id, listen_address, peers, *, etcd_endpoints,
+        self, node_id, listen_address, peers, *, etcd_endpoints, role="follower",
         no_audio=False, lead_time=5.0, etcd_key=DEFAULT_KEY,
     ):
         self.node_id = node_id
+        if role not in ("leader", "follower"):
+            raise ValueError(f"Invalid role: {role!r}")
+        self.role = role
         self.peers = dict(peers)
         self.etcd_endpoints = tuple(etcd_endpoints)
         if not self.etcd_endpoints:
@@ -38,7 +41,10 @@ class MusicSyncNode:
         return self.watching_endpoint is not None
 
     async def start(self):
-        logging.info("Starting node: id=%s etcd=%s key=%s", self.node_id, self.etcd_endpoints, self.etcd_key)
+        logging.info(
+            "Starting node: id=%s role=%s etcd=%s key=%s",
+            self.node_id, self.role, self.etcd_endpoints, self.etcd_key,
+        )
         self.audio.setup_audio()
         await self._peer_server.start()
         self._etcd = EtcdPlayback(self.etcd_endpoints, self.etcd_key)
@@ -58,7 +64,12 @@ class MusicSyncNode:
         results = await asyncio.gather(*(check(peer_id, address) for peer_id, address in self.peers.items()))
         return dict(results)
 
+    def _require_leader(self):
+        if self.role != "leader":
+            raise PermissionError("Only the leader can publish playback commands.")
+
     async def publish_play(self, track_path):
+        self._require_leader()
         if not Path(track_path).is_file():
             raise FileNotFoundError(f"Audio file not found: '{track_path}'")
         return await self._etcd.publish({
@@ -68,6 +79,7 @@ class MusicSyncNode:
         })
 
     async def publish_stop(self):
+        self._require_leader()
         return await self._etcd.publish({"action": "stop"})
 
     async def apply_playback(self, value):
