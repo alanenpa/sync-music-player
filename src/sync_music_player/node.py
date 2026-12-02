@@ -8,7 +8,7 @@ from sync_music_player.rpc import RpcClient, RpcServer
 
 # This file connects all components of a node
 class MusicSyncNode:
-    def __init__(self, node_id, listen_address, role, peers, no_audio=False, lead_time=2.0, sync_interval=30.0):
+    def __init__(self, node_id, listen_address, role, peers, no_audio=False, lead_time=2.0, sync_interval=5.0, audio_latency_s=0.0, leader_id=None):
         self.node_id = node_id
         self.listen_address = listen_address
         self.role = role
@@ -20,6 +20,9 @@ class MusicSyncNode:
         self.audio = AudioPlayer(no_audio=no_audio)
         self.server = RpcServer(node_id, role, listen_address, self.handle_play)
         self._sync_task = None
+        self.leader_id = leader_id
+        self.clock = ClockSync(is_reference=(role == "leader"))
+        self.audio = AudioPlayer(no_audio=no_audio, output_latency_s=audio_latency_s)
 
     async def start(self):
         logging.info(f"Starting node: id={self.node_id} role={self.role} listen={self.listen_address} peers={len(self.peers)}")
@@ -29,31 +32,39 @@ class MusicSyncNode:
             self._sync_task = asyncio.create_task(self._sync_time_to_leader_loop())
 
     async def _sync_time_to_leader_loop(self):
-        peer_id, peer_addr = next(iter(self.peers.items()))
+        if self.leader_id is not None:
+            peer_id, peer_addr = self.leader_id, self.peers[self.leader_id]
+        else:
+            peer_id, peer_addr = next(iter(self.peers.items()))
         while True:
             try:
                 await self.clock.sync(self.client, peer_id, peer_addr, self.node_id)
             except Exception as exc:
                 logging.error(f"Clock sync failed: {exc}")
-            await asyncio.sleep(self.sync_interval)
+            await asyncio.sleep(self.sync_interval if self.clock.synced else 1.0)
 
     async def handle_play(self, track_path, start_at):
-        """For follower. Handle a Play command received from the leader node."""
-        delay_s = self.clock.delay_until(start_at)
+        """For follower. Handle a Play command received from the leader node.""" 
+        if not self.clock.synced:
+            return (False, "clock not synced yet")
+        local_deadline = self.clock.to_local(start_at)
+        margin_s = local_deadline - time.monotonic()
+        if margin_s < 0:
+            logging.warning(f"Play command arrived {-margin_s*1000:.1f} ms after start time; starting mid-track")
         try:
-            await self.audio.schedule_play(track_path, delay_s)
+            await self.audio.schedule_play(track_path, local_deadline)
         except FileNotFoundError as exc:
             return (False, str(exc))
-        return (True, f"Scheduled in {delay_s * 1000.0:.1f} ms")
+        return (True, f"Scheduled in {margin_s*1000:.1f} ms (offset error bound ±{self.clock.error_bound_s*1000:.1f} ms)")
 
     async def broadcast_play(self, track_path):
         """For Leader. Broadcast a Play command to all peers and schedule local playback."""
         if self.role != "leader":
             raise PermissionError(f"Node '{self.node_id}' is not the leader.")
 
-        start_at = time.time() + self.lead_time
+        start_at = self.clock.leader_now() + self.lead_time   # leader's offset 0 --> time.monotnic()
         # Schedule leader playback with "lead_time" delay
-        await self.audio.schedule_play(track_path, self.clock.delay_until(start_at))
+        await self.audio.schedule_play(track_path, self.clock.to_local(start_at))
         logging.info(f"Broadcasting Play: track={track_path} start_at={start_at:.3f} peers={len(self.peers)}")
 
         # Send Play command to all peers in "self.peers" dictionary

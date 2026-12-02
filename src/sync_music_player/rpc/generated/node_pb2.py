@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\nnode.proto\x12\x13sync_player_package\":\n\x0bPingRequest\x12\x11\n\tsender_id\x18\x01 \x01(\t\x12\x18\n\x10\x63lient_send_time\x18\x02 \x01(\x01\"9\n\x0cPingResponse\x12\x14\n\x0cresponder_id\x18\x01 \x01(\t\x12\x13\n\x0bserver_time\x18\x02 \x01(\x01\"K\n\x0bPlayRequest\x12\x11\n\tsender_id\x18\x01 \x01(\t\x12\x12\n\ntrack_path\x18\x02 \x01(\t\x12\x15\n\rstart_at_unix\x18\x03 \x01(\x01\"1\n\x0cPlayResponse\x12\x10\n\x08\x61\x63\x63\x65pted\x18\x01 \x01(\x08\x12\x0f\n\x07message\x18\x02 \x01(\t\"\"\n\rHealthRequest\x12\x11\n\tsender_id\x18\x01 \x01(\t\"U\n\x0eHealthResponse\x12\x0f\n\x07node_id\x18\x01 \x01(\t\x12\x0c\n\x04role\x18\x02 \x01(\t\x12\x0f\n\x07healthy\x18\x03 \x01(\x08\x12\x13\n\x0bserver_time\x18\x04 \x01(\x01\x32\xfa\x01\n\x0bNodeService\x12K\n\x04Ping\x12 .sync_player_package.PingRequest\x1a!.sync_player_package.PingResponse\x12K\n\x04Play\x12 .sync_player_package.PlayRequest\x1a!.sync_player_package.PlayResponse\x12Q\n\x06Health\x12\".sync_player_package.HealthRequest\x1a#.sync_player_package.HealthResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\nnode.proto\x12\x13sync_player_package\":\n\x0bPingRequest\x12\x11\n\tsender_id\x18\x01 \x01(\t\x12\x18\n\x10\x63lient_send_time\x18\x02 \x01(\x01\"m\n\x0cPingResponse\x12\x14\n\x0cresponder_id\x18\x01 \x01(\t\x12\x13\n\x0bserver_time\x18\x02 \x01(\x01\x12\x18\n\x10server_recv_time\x18\x03 \x01(\x01\x12\x18\n\x10server_send_time\x18\x04 \x01(\x01\"K\n\x0bPlayRequest\x12\x11\n\tsender_id\x18\x01 \x01(\t\x12\x12\n\ntrack_path\x18\x02 \x01(\t\x12\x15\n\rstart_at_unix\x18\x03 \x01(\x01\"1\n\x0cPlayResponse\x12\x10\n\x08\x61\x63\x63\x65pted\x18\x01 \x01(\x08\x12\x0f\n\x07message\x18\x02 \x01(\t\"\"\n\rHealthRequest\x12\x11\n\tsender_id\x18\x01 \x01(\t\"U\n\x0eHealthResponse\x12\x0f\n\x07node_id\x18\x01 \x01(\t\x12\x0c\n\x04role\x18\x02 \x01(\t\x12\x0f\n\x07healthy\x18\x03 \x01(\x08\x12\x13\n\x0bserver_time\x18\x04 \x01(\x01\x32\xfa\x01\n\x0bNodeService\x12K\n\x04Ping\x12 .sync_player_package.PingRequest\x1a!.sync_player_package.PingResponse\x12K\n\x04Play\x12 .sync_player_package.PlayRequest\x1a!.sync_player_package.PlayResponse\x12Q\n\x06Health\x12\".sync_player_package.HealthRequest\x1a#.sync_player_package.HealthResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -34,15 +34,15 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_PINGREQUEST']._serialized_start=35
   _globals['_PINGREQUEST']._serialized_end=93
   _globals['_PINGRESPONSE']._serialized_start=95
-  _globals['_PINGRESPONSE']._serialized_end=152
-  _globals['_PLAYREQUEST']._serialized_start=154
-  _globals['_PLAYREQUEST']._serialized_end=229
-  _globals['_PLAYRESPONSE']._serialized_start=231
-  _globals['_PLAYRESPONSE']._serialized_end=280
-  _globals['_HEALTHREQUEST']._serialized_start=282
-  _globals['_HEALTHREQUEST']._serialized_end=316
-  _globals['_HEALTHRESPONSE']._serialized_start=318
-  _globals['_HEALTHRESPONSE']._serialized_end=403
-  _globals['_NODESERVICE']._serialized_start=406
-  _globals['_NODESERVICE']._serialized_end=656
+  _globals['_PINGRESPONSE']._serialized_end=204
+  _globals['_PLAYREQUEST']._serialized_start=206
+  _globals['_PLAYREQUEST']._serialized_end=281
+  _globals['_PLAYRESPONSE']._serialized_start=283
+  _globals['_PLAYRESPONSE']._serialized_end=332
+  _globals['_HEALTHREQUEST']._serialized_start=334
+  _globals['_HEALTHREQUEST']._serialized_end=368
+  _globals['_HEALTHRESPONSE']._serialized_start=370
+  _globals['_HEALTHRESPONSE']._serialized_end=455
+  _globals['_NODESERVICE']._serialized_start=458
+  _globals['_NODESERVICE']._serialized_end=708
 # @@protoc_insertion_point(module_scope)

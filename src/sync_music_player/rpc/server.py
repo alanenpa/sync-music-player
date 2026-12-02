@@ -16,8 +16,12 @@ class RpcServer(node_pb2_grpc.NodeServiceServicer):
         self._server = None
 
     async def Ping(self, request, context):
-        logging.info(f"Received Ping: from={request.sender_id or 'unknown'}")
-        return PingResponse(responder_id=self.node_id, server_time=time.time())
+        t1 = time.monotonic()
+        return PingResponse(
+            responder_id=self.node_id,
+            server_recv_time=t1,
+            server_send_time=time.monotonic(),
+        )
 
     async def Play(self, request, context):
         logging.info(f"Received Play command: from={request.sender_id or 'unknown'} track={request.track_path} start_at={request.start_at_unix:.3f}")

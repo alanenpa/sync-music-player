@@ -13,12 +13,16 @@ class PingRequest(_message.Message):
     def __init__(self, sender_id: _Optional[str] = ..., client_send_time: _Optional[float] = ...) -> None: ...
 
 class PingResponse(_message.Message):
-    __slots__ = ("responder_id", "server_time")
+    __slots__ = ("responder_id", "server_time", "server_recv_time", "server_send_time")
     RESPONDER_ID_FIELD_NUMBER: _ClassVar[int]
     SERVER_TIME_FIELD_NUMBER: _ClassVar[int]
+    SERVER_RECV_TIME_FIELD_NUMBER: _ClassVar[int]
+    SERVER_SEND_TIME_FIELD_NUMBER: _ClassVar[int]
     responder_id: str
     server_time: float
-    def __init__(self, responder_id: _Optional[str] = ..., server_time: _Optional[float] = ...) -> None: ...
+    server_recv_time: float
+    server_send_time: float
+    def __init__(self, responder_id: _Optional[str] = ..., server_time: _Optional[float] = ..., server_recv_time: _Optional[float] = ..., server_send_time: _Optional[float] = ...) -> None: ...
 
 class PlayRequest(_message.Message):
     __slots__ = ("sender_id", "track_path", "start_at_unix")

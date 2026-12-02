@@ -23,20 +23,23 @@ class RpcClient:
         logging.info(f"Opened gRPC channel: peer={peer_id} address={peer_addr}")
         return stub
 
-    async def _call(self, peer_id, peer_addr, method, request):
+    async def _call(self, peer_id, peer_addr, method, request, timeout=None):
         """Send a gRPC request to a peer over its persistent channel and wrap any RPC errors."""
         stub = self._get_stub(peer_id, peer_addr)
         try:
-            return await getattr(stub, method)(request, timeout=self.timeout)
+            return await getattr(stub, method)(request, timeout=timeout or self.timeout)
         except grpc.aio.AioRpcError as exc:
             logging.error(f"{method} to {peer_id} failed: {exc.details()}")
             raise RuntimeError(f"{method} to {peer_id} failed: {exc.details()}") from exc
 
     async def ping(self, peer_id, peer_addr, sender_id):
-        t0 = time.time()
-        logging.info(f"Sending Ping: peer={peer_id}")
-        resp = await self._call(peer_id, peer_addr, "Ping", PingRequest(sender_id=sender_id, client_send_time=t0))
-        return (t0, resp.server_time, time.time())
+        """Returns (t0, t1, t2, 3): t0/t3 own monotonic, t1/t2 leader's monotonic."""
+        self._get_stub(peer_id, peer_addr)
+        request = PingRequest(sender_id=sender_id)
+        t0 = time.monotonic()
+        resp = await self._call(peer_id, peer_addr, "Ping", request, timeout=1.0)
+        t3 = time.monotonic()
+        return (t0, resp.server_recv_time, resp.server_send_time, t3)
 
     async def play(self, peer_id, peer_addr, sender_id, track_path, start_at):
         logging.info(f"Sending Play command: peer={peer_id} track={track_path} start_at={start_at:.3f}")
