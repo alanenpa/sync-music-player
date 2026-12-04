@@ -4,11 +4,14 @@ Distributed synchronized music player built with Python, `grpcio`, and `pygame`.
 
 ## Setup
 
+1. Update the virtual environment:
 ```bash
 uv sync
 ```
 
-Ensure the same audio files are available in `tracks/` on every node (for example `tracks/blinkmoth.mp3` and `tracks/verclub.mp3`).
+2. Install [`etcd`](https://etcd.io/docs/v3.5/install/#installation-via-os-packages) separately before running. 
+3. Ensure the same audio files are available in `tracks/` on every node (for example `tracks/blinkmoth.mp3` and `tracks/verclub.mp3`).
+
 
 ## Project Structure
 
@@ -31,19 +34,41 @@ src/sync_music_player/
 
 ## Usage
 
-Run `etcd` in a separate terminal for a local demo (install required). Its default client endpoint is `127.0.0.1:2379`. Start two players from the project directory:
+### Local
 
-```bash
-# Terminal 1
-uv run sync-music-player --id node-1 --role leader --listen 127.0.0.1:6000 --peers node-2=127.0.0.1:6001 --etcd-endpoints 127.0.0.1:2379
+1. Start `etcd` in its own terminal (default client endpoint `127.0.0.1:2379`):
+   ```bash
+   etcd
+   ```
+2. Start the leader from the project directory:
+   ```bash
+   uv run sync-music-player --id node-1 --role leader --listen 127.0.0.1:6000 --peers node-2=127.0.0.1:6001 --etcd-endpoints 127.0.0.1:2379
+   ```
+3. Start a follower in another terminal (add `--no-audio` if testing on one machine):
+   ```bash
+   uv run sync-music-player --id node-2 --role follower --leader-id node-1 --listen 127.0.0.1:6001 --peers node-1=127.0.0.1:6000 --etcd-endpoints 127.0.0.1:2379
+   ```
 
-# Terminal 2
-uv run sync-music-player --id node-2 --role follower --leader-id node-1 --listen 127.0.0.1:6001 --peers node-1=127.0.0.1:6000 --etcd-endpoints 127.0.0.1:2379
-```
+### Distributed
 
-Players without a `--role` flag default to follower. Each follower needs `--leader-id` matching the leader's entry in `--peers`. Followers sample the leader's monotonic clock with several gRPC pings at startup, every 30 seconds, and on demand if a `play` command arrives before the first sync, favoring low round-trip times. Use `--sync-interval` to change the interval, `--lead-time` to change the leader's five-second scheduling margin, and `--audio-latency-ms` to account for a player's output device latency. Add `--no-audio` to run without initializing `pygame.mixer`.
+Example across two machines on the same network (`Machine A: 192.168.1.10` and `Machine B: 192.168.1.20`):
 
-Use the same `--etcd-key` across a playback group (default `/sync-player/playback/current`). Multiple addresses after `--etcd-endpoints` should point to members of the same etcd cluster. On separate machines, use reachable host addresses and matching audio files in `tracks/`. Clock sync estimates a playback offset without changing the system clock. The etcd and peer connections use plaintext gRPC on a trusted network.
+1. Find each machine's IP address (e.g. `hostname -I`) 
+    - and allow `2379/tcp` (`etcd`) and the player `--listen` ports (`6000/tcp`, `6001/tcp`) through the firewall.
+2. Start `etcd` on Machine A listening on all interfaces:
+   ```bash
+   etcd --listen-client-urls http://0.0.0.0:2379 --advertise-client-urls http://192.168.1.10:2379
+   ```
+3. Start the leader on Machine A:
+   ```bash
+   uv run sync-music-player --id node-1 --role leader --listen 0.0.0.0:6000 --peers node-2=192.168.1.20:6001 --etcd-endpoints 192.168.1.10:2379
+   ```
+4. Start the follower on Machine B:
+   ```bash
+   uv run sync-music-player --id node-2 --role follower --leader-id node-1 --listen 0.0.0.0:6001 --peers node-1=192.168.1.10:6000 --etcd-endpoints 192.168.1.10:2379
+   ```
+
+Players without a `--role` flag default to follower. Each follower needs `--leader-id` matching the leader's entry in `--peers`. Followers sample the leader's monotonic clock at startup, every 30 seconds (`--sync-interval`), and on demand if a `play` command arrives before a fresh sync. Use `--lead-time` to change the leader's five-second margin, `--audio-latency-ms` for output device latency, `--no-audio` to disable `pygame.mixer`, and `--etcd-key` to isolate playback groups (default `/sync-player/playback/current`). Multiple addresses after `--etcd-endpoints` should point to members of the same etcd cluster. Clock sync estimates an offset without changing the system clock; etcd and peer connections use plaintext gRPC on a trusted network.
 
 ### Interactive Commands
 
