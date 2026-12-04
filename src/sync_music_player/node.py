@@ -56,6 +56,7 @@ class MusicSyncNode:
         self._etcd = None
         self._watch_task = None
         self._clock_task = None
+        self._clock_sync_lock = asyncio.Lock()
 
     @property
     def watching_endpoint(self):
@@ -77,12 +78,15 @@ class MusicSyncNode:
             self._clock_task = asyncio.create_task(self._sync_time_to_leader_loop())
         self._watch_task = asyncio.create_task(self._etcd.follow(self.apply_playback))
 
-    async def _sync_clock(self):
-        result = await self.clock.sync(
-            self._peer_client, self.leader_id, self.peers[self.leader_id], self.node_id,
-        )
-        if result is not None:
-            self.last_clock_sync = time.monotonic()
+    async def _sync_clock(self, *, only_if_unsynced=False):
+        async with self._clock_sync_lock:
+            if only_if_unsynced and self.clock.synced:
+                return
+            result = await self.clock.sync(
+                self._peer_client, self.leader_id, self.peers[self.leader_id], self.node_id,
+            )
+            if result is not None:
+                self.last_clock_sync = time.monotonic()
 
     async def _sync_time_to_leader_loop(self):
         while True:
@@ -148,8 +152,10 @@ class MusicSyncNode:
             return
 
         if not self.clock.synced:
-            logging.warning("Skipping etcd playback: no clock offset from %s", self.leader_id)
-            return
+            await self._sync_clock(only_if_unsynced=True)
+            if not self.clock.synced:
+                logging.warning("Skipping etcd playback: no clock offset from %s", self.leader_id)
+                return
         local_deadline = self.clock.to_local(start_at)
         if from_snapshot and local_deadline <= time.monotonic():
             logging.info("Skipping expired etcd snapshot playback: track=%s", track_path)
