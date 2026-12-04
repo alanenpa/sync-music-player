@@ -163,9 +163,6 @@ def main():
                         help="Seconds between clock sync rounds (default: 30).")
     args = parser.parse_args()
 
-    if not args.etcd_key.strip():
-        parser.error("--etcd-key must not be blank")
-
     try:
         peers = parse_peers(args.peers)
         node = MusicSyncNode(

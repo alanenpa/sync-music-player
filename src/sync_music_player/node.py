@@ -56,6 +56,8 @@ class MusicSyncNode:
         self.etcd_endpoints = tuple(etcd_endpoints)
         if not self.etcd_endpoints:
             raise ValueError("At least one etcd endpoint is required")
+        if not isinstance(etcd_key, str) or not etcd_key.strip():
+            raise ValueError("--etcd-key must not be blank.")
         self.etcd_key = etcd_key
         if not math.isfinite(lead_time) or lead_time <= 0:
             raise ValueError("--lead-time must be positive and finite.")
