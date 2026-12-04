@@ -2,7 +2,9 @@ from argparse import ArgumentParser
 import asyncio
 import logging
 from pathlib import Path
+import signal
 import sys
+import threading
 import time
 
 from sync_music_player.etcd_playback import DEFAULT_KEY
@@ -19,19 +21,73 @@ def parse_peers(specs):
     return peers
 
 
+def _start_input_reader(loop, prompt):
+    """Read stdin lines in a daemon thread so blocking input() cannot stall shutdown."""
+    queue = asyncio.Queue()
+    request_next = threading.Event()
+
+    def reader():
+        while True:
+            request_next.wait()
+            request_next.clear()
+            try:
+                item = input(prompt)
+            except (EOFError, OSError):
+                item = None
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, item)
+            except RuntimeError:
+                break
+            if item is None:
+                break
+
+    threading.Thread(target=reader, name="cli-input-reader", daemon=True).start()
+    return queue, request_next
+
+
+async def _wait_or_stop(awaitable, stop_event):
+    """Await an operation until it finishes or stop_event is set."""
+    task = asyncio.create_task(awaitable)
+    stop_task = asyncio.create_task(stop_event.wait())
+    done, pending = await asyncio.wait((task, stop_task), return_when=asyncio.FIRST_COMPLETED)
+    for pending_task in pending:
+        pending_task.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
+    if task in done:
+        return True, task.result()
+    return False, None
+
+
 async def run(node):
     commands = "Commands: play <file>, stop, status, quit"
-    try:
-        await node.start()
-        print(commands)
-        while True:
-            try:
-                # Read user input without blocking the event loop
-                line = (await asyncio.to_thread(input, f"[{node.node_id}]> ")).strip()
-            except EOFError:
-                await asyncio.Future()  # In case of ctrl + D or uninteractive terminal, wait for a signal to exit gracefully
+    loop = asyncio.get_running_loop()
+    stop_event = asyncio.Event()
+    registered_signals = []
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop_event.set)
+            registered_signals.append(sig)
+        except NotImplementedError:
+            pass
 
-            parts = line.split(maxsplit=1)
+    try:
+        started, _ = await _wait_or_stop(node.start(), stop_event)
+        if not started or stop_event.is_set():
+            return
+        print(commands, flush=True)
+        input_queue, request_next = _start_input_reader(loop, f"[{node.node_id}]> ")
+        while not stop_event.is_set():
+            # Read user input without blocking the event loop
+            request_next.set()
+            got_line, line = await _wait_or_stop(input_queue.get(), stop_event)
+            if not got_line:
+                print()
+                break
+            if line is None:
+                await stop_event.wait()  # In case of ctrl + D or uninteractive terminal, wait for a signal to exit gracefully
+                break
+
+            parts = line.strip().split(maxsplit=1)
             if not parts:
                 continue
             cmd = parts[0].lower()
@@ -70,6 +126,8 @@ async def run(node):
             else:
                 print(commands)
     finally:
+        for sig in registered_signals:
+            loop.remove_signal_handler(sig)
         await node.shutdown()
 
 
