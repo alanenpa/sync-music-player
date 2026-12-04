@@ -53,7 +53,7 @@ class EtcdPlayback:
                     )))
                     async for response in watch:
                         if response.canceled:
-                            logging.warning("etcd watch canceled: %s", response.cancel_reason)
+                            logging.warning(f"etcd watch canceled: {response.cancel_reason}")
                             break
                         if response.created:
                             self.watching_endpoint = self._endpoints[self._endpoint_index]
@@ -66,7 +66,7 @@ class EtcdPlayback:
                     self.watching_endpoint = None
                     watch.cancel()
             except grpc.aio.AioRpcError as exc:
-                logging.warning("etcd playback connection failed: %s", exc.details())
+                logging.warning(f"etcd playback connection failed: {exc.details()}")
             self._endpoint_index = (self._endpoint_index + 1) % len(self._channels)
             await asyncio.sleep(1)
 

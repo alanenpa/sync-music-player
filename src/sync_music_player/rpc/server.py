@@ -22,7 +22,7 @@ class RpcServer(node_pb2_grpc.NodeServiceServicer):
         )
 
     async def Health(self, request, context):
-        logging.debug("Received direct peer health check from %s", request.sender_id)
+        logging.debug(f"Received direct peer health check from {request.sender_id}")
         return node_pb2.HealthResponse(node_id=self.node_id, healthy=self._playback_ready())
 
     async def start(self):
@@ -31,7 +31,7 @@ class RpcServer(node_pb2_grpc.NodeServiceServicer):
         server.add_insecure_port(self.listen_address)
         await server.start()
         self._server = server
-        logging.info("Peer gRPC server listening on %s", self.listen_address)
+        logging.info(f"Peer gRPC server listening on {self.listen_address}")
 
     async def stop(self):
         if self._server is not None:

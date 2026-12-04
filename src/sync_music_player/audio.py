@@ -43,8 +43,9 @@ class AudioPlayer:
         async with self._playback_lock:
             await self._cancel_scheduled_play()
             logging.info(
-                "Scheduled playback: track=%s in_ms=%.1f output_latency_ms=%.1f",
-                track_path, (deadline - time.monotonic()) * 1000, self._output_latency_s * 1000,
+                f"Scheduled playback: track={track_path} "
+                f"in_ms={(deadline - time.monotonic()) * 1000:.1f} "
+                f"output_latency_ms={self._output_latency_s * 1000:.1f}"
             )
             self._pending_task = asyncio.create_task(self._play_at(str(resolved), deadline))
 

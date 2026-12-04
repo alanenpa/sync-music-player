@@ -67,8 +67,8 @@ class MusicSyncNode:
 
     async def start(self):
         logging.info(
-            "Starting node: id=%s role=%s etcd=%s key=%s",
-            self.node_id, self.role, self.etcd_endpoints, self.etcd_key,
+            f"Starting node: id={self.node_id} role={self.role} "
+            f"etcd={self.etcd_endpoints} key={self.etcd_key}"
         )
         self.audio.setup_audio()
         await self._peer_server.start()
@@ -139,31 +139,28 @@ class MusicSyncNode:
             if action != "play":
                 raise ValueError(f"Unknown playback action: {action!r}")
             track_path = command["track_path"]
-            if "start_at_leader_monotonic" not in command and "start_at_unix" in command:
-                logging.info("Skipping legacy Unix-timestamp playback record")
-                return
             start_at = command["start_at_leader_monotonic"]
             if not isinstance(track_path, str) or not track_path.strip() or "\0" in track_path:
                 raise ValueError("Invalid track path")
             if type(start_at) not in (int, float) or not math.isfinite(start_at):
                 raise ValueError("Invalid start time")
         except (ValueError, KeyError, TypeError, OverflowError) as exc:
-            logging.warning("Ignoring invalid etcd playback state: %s", exc)
+            logging.warning(f"Ignoring invalid etcd playback state: {exc}")
             return
 
         if not self.clock.synced:
             await self._sync_clock(only_if_unsynced=True)
             if not self.clock.synced:
-                logging.warning("Skipping etcd playback: no clock offset from %s", self.leader_id)
+                logging.warning(f"Skipping etcd playback: no clock offset from {self.leader_id}")
                 return
         local_deadline = self.clock.to_local(start_at)
         if from_snapshot and local_deadline <= time.monotonic():
-            logging.info("Skipping expired etcd snapshot playback: track=%s", track_path)
+            logging.info(f"Skipping expired etcd snapshot playback: track={track_path}")
             return
         try:
             await self.audio.schedule_play(track_path, local_deadline)
         except (OSError, ValueError) as exc:
-            logging.warning("Could not schedule etcd playback: %s", exc)
+            logging.warning(f"Could not schedule etcd playback: {exc}")
 
     async def shutdown(self):
         tasks = [task for task in (self._watch_task, self._clock_task) if task is not None]

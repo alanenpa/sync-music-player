@@ -74,7 +74,3 @@ class ClockSync:
     def to_local(self, leader_s):
         """Leader's monotonic time --> own monotonic time"""
         return leader_s - self.offset_s
-
-    def delay_until(self, leader_s):
-        """Seconds to a moment (negative = late). For logging and status only."""
-        return self.to_local(leader_s) - time.monotonic()

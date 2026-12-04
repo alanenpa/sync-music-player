@@ -14,7 +14,7 @@ message PingRequest {
 
 message PingResponse {
   string responder_id = 1;
-  double server_time = 2;
+  reserved 2;
   optional double server_recv_time = 3;
   optional double server_send_time = 4;
 }
