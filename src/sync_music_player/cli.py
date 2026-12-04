@@ -170,20 +170,21 @@ async def run(node):
                 parts = line.strip().split(maxsplit=1)
                 if not parts:
                     continue
-                cmd = parts[0].lower()
+                parts[0] = parts[0].lower()
 
-                if cmd in ("quit", "exit"):
-                    break
-                if cmd == "status" and len(parts) == 1:
-                    await _handle_status(node)
-                elif cmd == "tracks" and len(parts) == 1:
-                    await _handle_tracks(node)
-                elif cmd == "play" and len(parts) >= 2:
-                    await _handle_play(node, parts[1])
-                elif cmd == "stop" and len(parts) == 1:
-                    await _handle_stop(node)
-                else:
-                    print(commands)
+                match parts:
+                    case ["quit" | "exit"]:
+                        break
+                    case ["status"]:
+                        await _handle_status(node)
+                    case ["tracks"]:
+                        await _handle_tracks(node)
+                    case ["play", track_name]:
+                        await _handle_play(node, track_name)
+                    case ["stop"]:
+                        await _handle_stop(node)
+                    case _:
+                        print(commands)
         finally:
             await node.shutdown()
 
