@@ -23,19 +23,25 @@ class RpcClient:
         if channel is not None:
             await channel.close()
 
-    async def ping(self, peer_id, peer_address, sender_id):
-        """Return local send/receive and peer receive/send monotonic timestamps."""
-        stub = self._stub(peer_address)
-        t0 = time.monotonic()
+    async def _call(self, peer_address, awaitable):
         try:
-            response = await stub.Ping(
-                node_pb2.PingRequest(sender_id=sender_id, client_send_time=t0),
-                timeout=min(self.timeout, 1.0),
-            )
+            return await awaitable
         except grpc.aio.AioRpcError as exc:
             if exc.code() == grpc.StatusCode.UNAVAILABLE:
                 await self._drop_channel(peer_address)
             raise
+
+    async def ping(self, peer_id, peer_address, sender_id):
+        """Return local send/receive and peer receive/send monotonic timestamps."""
+        stub = self._stub(peer_address)
+        t0 = time.monotonic()
+        response = await self._call(
+            peer_address,
+            stub.Ping(
+                node_pb2.PingRequest(sender_id=sender_id, client_send_time=t0),
+                timeout=min(self.timeout, 1.0),
+            ),
+        )
         t3 = time.monotonic()
         if response.responder_id != peer_id:
             raise ValueError(f"Expected peer {peer_id!r}, got {response.responder_id!r}")
@@ -46,14 +52,10 @@ class RpcClient:
     async def health(self, peer_address, sender_id):
         stub = self._stub(peer_address)
         started = time.monotonic()
-        try:
-            response = await stub.Health(
-                node_pb2.HealthRequest(sender_id=sender_id), timeout=self.timeout,
-            )
-        except grpc.aio.AioRpcError as exc:
-            if exc.code() == grpc.StatusCode.UNAVAILABLE:
-                await self._drop_channel(peer_address)
-            raise
+        response = await self._call(
+            peer_address,
+            stub.Health(node_pb2.HealthRequest(sender_id=sender_id), timeout=self.timeout),
+        )
         return response, (time.monotonic() - started) * 1000
 
     async def close(self):
