@@ -16,6 +16,27 @@ from sync_music_player.rpc import RpcClient, RpcServer
 DEFAULT_LEAD_TIME = 5.0
 
 
+def _parse_playback_command(value):
+    """Parse and validate a raw etcd playback payload into a normalized tuple."""
+    if value is None:
+        return ("stop",)
+
+    command = json.loads(value)
+    action = command["action"]
+    if action == "stop":
+        return ("stop",)
+    if action != "play":
+        raise ValueError(f"Unknown playback action: {action!r}")
+
+    track_path = command["track_path"]
+    start_at = command["start_at_leader_monotonic"]
+    if not isinstance(track_path, str) or not track_path.strip() or "\0" in track_path:
+        raise ValueError("Invalid track path")
+    if type(start_at) not in (int, float) or not math.isfinite(start_at):
+        raise ValueError("Invalid start time")
+    return ("play", track_path, start_at)
+
+
 class MusicSyncNode:
     def __init__(
         self, node_id, listen_address, peers, *, etcd_endpoints, role="follower",
@@ -119,27 +140,17 @@ class MusicSyncNode:
         return await self._etcd.publish({"action": "stop"})
 
     async def apply_playback(self, value, *, from_snapshot=False):
-        if value is None:
-            await self.audio.stop_playback()
-            return
-
         try:
-            command = json.loads(value)
-            action = command["action"]
-            if action == "stop":
-                await self.audio.stop_playback()
-                return
-            if action != "play":
-                raise ValueError(f"Unknown playback action: {action!r}")
-            track_path = command["track_path"]
-            start_at = command["start_at_leader_monotonic"]
-            if not isinstance(track_path, str) or not track_path.strip() or "\0" in track_path:
-                raise ValueError("Invalid track path")
-            if type(start_at) not in (int, float) or not math.isfinite(start_at):
-                raise ValueError("Invalid start time")
+            parsed = _parse_playback_command(value)
         except (ValueError, KeyError, TypeError, OverflowError) as exc:
             logging.warning(f"Ignoring invalid etcd playback state: {exc}")
             return
+
+        if parsed[0] == "stop":
+            await self.audio.stop_playback()
+            return
+
+        _, track_path, start_at = parsed
 
         if not self.clock.synced:
             await self._sync_clock(only_if_unsynced=True)
