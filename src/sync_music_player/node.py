@@ -6,7 +6,7 @@ import time
 
 import grpc
 
-from sync_music_player.audio import AudioPlayer, resolve_track
+from sync_music_player.audio import AudioPlayer, resolve_track, validate_track_name
 from sync_music_player.clock import ClockSync, DEFAULT_SYNC_INTERVAL
 from sync_music_player.etcd_playback import DEFAULT_KEY, EtcdPlayback
 from sync_music_player.rpc import RpcClient, RpcServer
@@ -27,13 +27,11 @@ def _parse_playback_command(value):
     if action != "play":
         raise ValueError(f"Unknown playback action: {action!r}")
 
-    track_path = command["track_path"]
+    track_name = validate_track_name(command["track_path"])
     start_at = command["start_at_leader_monotonic"]
-    if not isinstance(track_path, str) or not track_path.strip() or "\0" in track_path:
-        raise ValueError("Invalid track path")
     if type(start_at) not in (int, float) or not math.isfinite(start_at):
         raise ValueError("Invalid start time")
-    return ("play", track_path, start_at)
+    return ("play", track_name, start_at)
 
 
 class MusicSyncNode:
@@ -150,7 +148,7 @@ class MusicSyncNode:
             await self.audio.stop_playback()
             return
 
-        _, track_path, start_at = parsed
+        _, track_name, start_at = parsed
 
         if not self.clock.synced:
             await self._sync_clock(only_if_unsynced=True)
@@ -159,10 +157,10 @@ class MusicSyncNode:
                 return
         local_deadline = self.clock.to_local(start_at)
         if from_snapshot and local_deadline <= time.monotonic():
-            logging.info(f"Skipping expired etcd snapshot playback: track={track_path}")
+            logging.info(f"Skipping expired etcd snapshot playback: track={track_name}")
             return
         try:
-            await self.audio.schedule_play(track_path, local_deadline)
+            await self.audio.schedule_play(track_name, local_deadline)
         except (OSError, ValueError) as exc:
             logging.warning(f"Could not schedule etcd playback: {exc}")
 

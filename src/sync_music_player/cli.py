@@ -80,10 +80,10 @@ async def _handle_status(node):
         print(f"  - {peer_id}: {health}")
 
 
-async def _handle_play(node, track_path):
+async def _handle_play(node, track_name):
     """Publish a play command to etcd and print the result."""
     try:
-        revision = await node.publish_play(track_path)
+        revision = await node.publish_play(track_name)
         print(f"Play published to etcd at revision {revision}.")
     except FileNotFoundError as exc:
         print(f"Play failed: {exc}")

@@ -9,13 +9,19 @@ import pygame
 DEFAULT_TRACKS_DIR = Path("tracks")
 
 
-def resolve_track(track_name, tracks_dir=DEFAULT_TRACKS_DIR):
-    """Resolve a track name inside tracks_dir by filename or stem."""
+def validate_track_name(track_name):
+    """Validate and normalize a bare track name without directory traversal."""
     if not isinstance(track_name, str):
         raise ValueError(f"Invalid track name: '{track_name}'")
     name = track_name.strip()
     if not name or "\0" in name or "/" in name or "\\" in name or name in (".", ".."):
         raise ValueError(f"Invalid track name: '{track_name}'")
+    return name
+
+
+def resolve_track(track_name, tracks_dir=DEFAULT_TRACKS_DIR):
+    """Resolve a track name inside tracks_dir by filename or stem."""
+    name = validate_track_name(track_name)
 
     base = Path(tracks_dir)
     exact = base / name
