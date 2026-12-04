@@ -53,7 +53,9 @@ class EtcdPlayback:
     async def follow(self, apply_playback):
         last_revision = None
         while True:
-            channel = self._channels[self._endpoint_index]
+            idx = self._endpoint_index
+            channel = self._channels[idx]
+            endpoint = self._endpoints[idx]
             try:
                 # Read current state, then watch from the next revision.
                 snapshot = await rpc.KVStub(channel).Range(pb.RangeRequest(key=self._key), timeout=3)
@@ -73,7 +75,7 @@ class EtcdPlayback:
                             logging.warning(f"etcd watch canceled: {response.cancel_reason}")
                             break
                         if response.created:
-                            self.watching_endpoint = self._endpoints[self._endpoint_index]
+                            self.watching_endpoint = endpoint
                         if response.events:
                             event = response.events[-1]
                             deleted = event.type == pb.PlaybackEvent.DELETE
@@ -86,7 +88,8 @@ class EtcdPlayback:
                 logging.warning(f"etcd playback connection failed: {exc.details()}")
             except Exception as exc:
                 logging.exception(f"Unexpected error in etcd playback loop: {exc}")
-            self._endpoint_index = (self._endpoint_index + 1) % len(self._channels)
+            if self._endpoint_index == idx:
+                self._endpoint_index = (idx + 1) % len(self._channels)
             await asyncio.sleep(1)
 
     async def close(self):
