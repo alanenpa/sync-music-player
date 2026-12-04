@@ -42,7 +42,7 @@ class ClockSync:
             await asyncio.sleep(0.02)
 
         if best is None:
-            return None
+            return
 
         # A large offset jump can indicate that the leader host rebooted.
         if self._window and abs(best[2] - self.offset_s) > 1.0:
@@ -56,9 +56,7 @@ class ClockSync:
         def score(sample):
             t, rtt, _ = sample
             return rtt / 2.0 + DRIFT_PPM * (now - t)
-        fresh = [s for s in self._window if now - s[0] <= self._max_age_s]
-        if not fresh:
-            return None
+        fresh = [s for s in self._window if now - s[0] <= self._max_age_s] or [best]
         sample = min(fresh, key=score)
         _, rtt, offset = sample
 
@@ -71,7 +69,6 @@ class ClockSync:
             f"Clock sync: peer={peer_id} offset_ms={offset*1000:.2f} rtt_ms={rtt*1000:.2f} "
             f"round_best_rtt_ms={best[1]*1000:.2f} window={len(fresh)}"
         )
-        return (offset, rtt)
 
     def leader_now(self):
         return time.monotonic() + self.offset_s
