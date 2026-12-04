@@ -22,10 +22,7 @@ def resolve_track(track_name, tracks_dir=DEFAULT_TRACKS_DIR):
     if exact.is_file():
         return exact
 
-    matches = sorted(
-        path for path in base.iterdir()
-        if path.is_file() and path.stem == name
-    ) if base.is_dir() else []
+    matches = [base / fname for fname in list_tracks(base) if Path(fname).stem == name]
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
