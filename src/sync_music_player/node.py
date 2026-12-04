@@ -8,6 +8,7 @@ import time
 import grpc
 
 from sync_music_player.audio import AudioPlayer
+from sync_music_player.clock import ClockSync
 from sync_music_player.etcd_playback import DEFAULT_KEY, EtcdPlayback
 from sync_music_player.rpc import RpcClient, RpcServer
 
@@ -15,23 +16,33 @@ from sync_music_player.rpc import RpcClient, RpcServer
 class MusicSyncNode:
     def __init__(
         self, node_id, listen_address, peers, *, etcd_endpoints, role="follower",
-        no_audio=False, lead_time=5.0, etcd_key=DEFAULT_KEY,
+        leader_id=None, no_audio=False, lead_time=5.0, etcd_key=DEFAULT_KEY,
+        sync_interval=30.0,
     ):
         self.node_id = node_id
         if role not in ("leader", "follower"):
             raise ValueError(f"Invalid role: {role!r}")
         self.role = role
         self.peers = dict(peers)
+        if role == "follower" and (leader_id == node_id or leader_id not in self.peers):
+            raise ValueError("A follower needs --leader-id matching another node in --peers.")
+        if role == "leader" and leader_id is not None:
+            raise ValueError("--leader-id only applies to followers.")
+        self.leader_id = leader_id
         self.etcd_endpoints = tuple(etcd_endpoints)
         if not self.etcd_endpoints:
             raise ValueError("At least one etcd endpoint is required")
         self.etcd_key = etcd_key
         self.lead_time = lead_time
+        self.sync_interval = sync_interval
+        self.clock = ClockSync()
+        self.last_clock_sync = None
         self.audio = AudioPlayer(no_audio=no_audio)
         self._peer_client = RpcClient()
         self._peer_server = RpcServer(node_id, listen_address, self._playback_ready)
         self._etcd = None
         self._watch_task = None
+        self._clock_task = None
 
     @property
     def watching_endpoint(self):
@@ -48,7 +59,25 @@ class MusicSyncNode:
         self.audio.setup_audio()
         await self._peer_server.start()
         self._etcd = EtcdPlayback(self.etcd_endpoints, self.etcd_key)
+        if self.role == "follower":
+            await self._sync_clock()
+            self._clock_task = asyncio.create_task(self._sync_time_to_leader_loop())
         self._watch_task = asyncio.create_task(self._etcd.follow(self.apply_playback))
+
+    async def _sync_clock(self):
+        try:
+            await self.clock.sync(
+                self._peer_client, self.leader_id, self.peers[self.leader_id], self.node_id,
+            )
+        except (grpc.aio.AioRpcError, ValueError) as exc:
+            logging.warning("Clock sync with %s failed: %s", self.leader_id, exc)
+            return
+        self.last_clock_sync = time.monotonic()
+
+    async def _sync_time_to_leader_loop(self):
+        while True:
+            await asyncio.sleep(self.sync_interval)
+            await self._sync_clock()
 
     async def check_peers(self):
         async def check(peer_id, address):
@@ -105,7 +134,10 @@ class MusicSyncNode:
             logging.warning("Ignoring invalid etcd playback state: %s", exc)
             return
 
-        delay_s = start_at - time.time()
+        if self.role == "follower" and self.last_clock_sync is None:
+            logging.warning("Skipping etcd playback: no clock offset from %s", self.leader_id)
+            return
+        delay_s = self.clock.delay_until(start_at)
         if delay_s <= 0:
             logging.info("Skipping expired etcd playback: track=%s start_at=%.3f", track_path, start_at)
             return
@@ -115,11 +147,12 @@ class MusicSyncNode:
             logging.warning("Could not schedule etcd playback: %s", exc)
 
     async def shutdown(self):
+        tasks = [task for task in (self._watch_task, self._clock_task) if task is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await self._peer_server.stop()
         await self._peer_client.close()
-        if self._watch_task is not None:
-            self._watch_task.cancel()
-            await asyncio.gather(self._watch_task, return_exceptions=True)
         if self._etcd is not None:
             await self._etcd.close()
         await self.audio.close_audio()

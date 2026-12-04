@@ -3,7 +3,18 @@ syntax = "proto3";
 package sync_player_package;
 
 service NodeService {
+  rpc Ping(PingRequest) returns (PingResponse);
   rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message PingRequest {
+  string sender_id = 1;
+  double client_send_time = 2;
+}
+
+message PingResponse {
+  string responder_id = 1;
+  double server_time = 2;
 }
 
 message HealthRequest {

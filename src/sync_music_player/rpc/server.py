@@ -1,4 +1,5 @@
 import logging
+import time
 
 import grpc
 
@@ -11,6 +12,9 @@ class RpcServer(node_pb2_grpc.NodeServiceServicer):
         self.listen_address = listen_address
         self._playback_ready = playback_ready
         self._server = None
+
+    async def Ping(self, request, context):
+        return node_pb2.PingResponse(responder_id=self.node_id, server_time=time.time())
 
     async def Health(self, request, context):
         logging.debug("Received direct peer health check from %s", request.sender_id)

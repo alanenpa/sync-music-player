@@ -3,6 +3,7 @@ import asyncio
 import logging
 from pathlib import Path
 import sys
+import time
 
 from sync_music_player.etcd_playback import DEFAULT_KEY
 from sync_music_player.node import MusicSyncNode
@@ -41,6 +42,13 @@ async def run(node):
                 endpoint = node.watching_endpoint
                 watch = f"watching via {endpoint}" if endpoint else "connecting"
                 print(f"Node '{node.node_id}' | role={node.role} | etcd {watch} | key={node.etcd_key}")
+                if node.role == "follower":
+                    if node.last_clock_sync is None:
+                        print(f"  Clock: waiting for a successful ping to {node.leader_id}")
+                    else:
+                        age = time.monotonic() - node.last_clock_sync
+                        print(f"  Clock: leader={node.leader_id} offset={node.clock.offset_s * 1000:+.1f} ms "
+                              f"RTT={node.clock.last_rtt_s * 1000:.1f} ms, last synced {age:.1f}s ago")
                 for peer_id, health in (await node.check_peers()).items():
                     print(f"  - {peer_id}: {health}")
             elif cmd == "play" and len(parts) >= 2:
@@ -66,8 +74,9 @@ def main():
     parser.add_argument("--id", required=True, help="Unique node ID (e.g., node-1).")
     parser.add_argument("--role", choices=["leader", "follower"], default="follower",
                         help="Manually assigned playback role (default: follower).")
-    parser.add_argument("--listen", required=True, help="Listen address for direct peer health checks.")
-    parser.add_argument("--peers", nargs="*", default=[], help="Players to query directly in status, in 'id=host:port' form.")
+    parser.add_argument("--leader-id", help="Leader's node ID from --peers (required for followers).")
+    parser.add_argument("--listen", required=True, help="Listen address for direct clock sync and peer health checks.")
+    parser.add_argument("--peers", nargs="*", default=[], help="Direct peers in 'id=host:port' form.")
     parser.add_argument("--etcd-endpoints", required=True, nargs="+", metavar="HOST:PORT", help="etcd v3 client endpoints.")
     parser.add_argument("--etcd-key", default=DEFAULT_KEY, help="Shared etcd key for this playback group.")
     parser.add_argument("--no-audio", action="store_true", help="Disable pygame audio initialization.")
@@ -78,6 +87,10 @@ def main():
 
     try:
         peers = parse_peers(args.peers)
+        node = MusicSyncNode(
+            args.id, args.listen, peers, etcd_endpoints=args.etcd_endpoints, role=args.role,
+            leader_id=args.leader_id, no_audio=args.no_audio, etcd_key=args.etcd_key,
+        )
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -86,10 +99,6 @@ def main():
     logging.basicConfig(filename=log_path, level=logging.INFO, format="%(levelname)s: %(message)s")
     print(f"Logging to {log_path}")
 
-    node = MusicSyncNode(
-        args.id, args.listen, peers, etcd_endpoints=args.etcd_endpoints, role=args.role,
-        no_audio=args.no_audio, etcd_key=args.etcd_key,
-    )
     try:
         asyncio.run(run(node))
     except KeyboardInterrupt:
