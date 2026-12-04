@@ -8,7 +8,7 @@ import time
 import grpc
 
 from sync_music_player.audio import AudioPlayer
-from sync_music_player.clock import ClockSync
+from sync_music_player.clock import ClockSync, DEFAULT_WINDOW_ROUNDS
 from sync_music_player.etcd_playback import DEFAULT_KEY, EtcdPlayback
 from sync_music_player.rpc import RpcClient, RpcServer
 
@@ -45,7 +45,10 @@ class MusicSyncNode:
             raise ValueError("--audio-latency-ms must be non-negative and finite.")
         self.lead_time = lead_time
         self.sync_interval = sync_interval
-        self.clock = ClockSync(is_reference=(role == "leader"))
+        self.clock = ClockSync(
+            is_reference=(role == "leader"),
+            max_age_s=sync_interval * DEFAULT_WINDOW_ROUNDS + 10.0,
+        )
         self.last_clock_sync = None
         self.audio = AudioPlayer(no_audio=no_audio, output_latency_s=audio_latency_s)
         self._peer_client = RpcClient()

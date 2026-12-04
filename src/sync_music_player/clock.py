@@ -4,18 +4,19 @@ import time
 from collections import deque
 
 DRIFT_PPM = 50e-6
+DEFAULT_WINDOW_ROUNDS = 8
 
 
 class ClockSync:
     """Estimate the leader's monotonic clock offset from low-RTT ping samples."""
 
-    def __init__(self, is_reference=False, samples_per_round=8, window_rounds=8, max_age_s=40.0):
+    def __init__(self, is_reference=False, samples_per_round=8, window_rounds=DEFAULT_WINDOW_ROUNDS, max_age_s=None):
         self.offset_s = 0.0
         self.last_rtt_s = None
         self.error_bound_s = None          # offset's estimated worst mistake (~rtt/2)
         self.synced = is_reference         # leader's own clock is a reference clock
         self._samples_per_round = samples_per_round
-        self._max_age_s = max_age_s
+        self._max_age_s = max_age_s if max_age_s is not None else window_rounds * 30.0 + 10.0
         self._window = deque(maxlen=window_rounds)   # (local_time, rtt, offset)
 
     async def sync(self, client, peer_id, peer_addr, sender_id):
@@ -63,7 +64,7 @@ class ClockSync:
         self.synced = True
         logging.info(
             f"Clock sync: peer={peer_id} offset_ms={offset*1000:.2f} rtt_ms={rtt*1000:.2f} "
-            f"round_best_rtt_ms={best[1]*1000:.2f} window={len(self._window)}"
+            f"round_best_rtt_ms={best[1]*1000:.2f} window={len(fresh)}"
         )
         return (offset, rtt)
 
