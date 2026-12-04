@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\nnode.proto\x12\x13sync_player_package\":\n\x0bPingRequest\x12\x11\n\tsender_id\x18\x01 \x01(\t\x12\x18\n\x10\x63lient_send_time\x18\x02 \x01(\x01\"9\n\x0cPingResponse\x12\x14\n\x0cresponder_id\x18\x01 \x01(\t\x12\x13\n\x0bserver_time\x18\x02 \x01(\x01\"\"\n\rHealthRequest\x12\x11\n\tsender_id\x18\x01 \x01(\t\">\n\x0eHealthResponse\x12\x0f\n\x07node_id\x18\x01 \x01(\t\x12\x0f\n\x07healthy\x18\x03 \x01(\x08J\x04\x08\x02\x10\x03J\x04\x08\x04\x10\x05\x32\xad\x01\n\x0bNodeService\x12K\n\x04Ping\x12 .sync_player_package.PingRequest\x1a!.sync_player_package.PingResponse\x12Q\n\x06Health\x12\".sync_player_package.HealthRequest\x1a#.sync_player_package.HealthResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\nnode.proto\x12\x13sync_player_package\":\n\x0bPingRequest\x12\x11\n\tsender_id\x18\x01 \x01(\t\x12\x18\n\x10\x63lient_send_time\x18\x02 \x01(\x01\"\xa1\x01\n\x0cPingResponse\x12\x14\n\x0cresponder_id\x18\x01 \x01(\t\x12\x13\n\x0bserver_time\x18\x02 \x01(\x01\x12\x1d\n\x10server_recv_time\x18\x03 \x01(\x01H\x00\x88\x01\x01\x12\x1d\n\x10server_send_time\x18\x04 \x01(\x01H\x01\x88\x01\x01\x42\x13\n\x11_server_recv_timeB\x13\n\x11_server_send_time\"\"\n\rHealthRequest\x12\x11\n\tsender_id\x18\x01 \x01(\t\">\n\x0eHealthResponse\x12\x0f\n\x07node_id\x18\x01 \x01(\t\x12\x0f\n\x07healthy\x18\x03 \x01(\x08J\x04\x08\x02\x10\x03J\x04\x08\x04\x10\x05\x32\xad\x01\n\x0bNodeService\x12K\n\x04Ping\x12 .sync_player_package.PingRequest\x1a!.sync_player_package.PingResponse\x12Q\n\x06Health\x12\".sync_player_package.HealthRequest\x1a#.sync_player_package.HealthResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -33,12 +33,12 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_PINGREQUEST']._serialized_start=35
   _globals['_PINGREQUEST']._serialized_end=93
-  _globals['_PINGRESPONSE']._serialized_start=95
-  _globals['_PINGRESPONSE']._serialized_end=152
-  _globals['_HEALTHREQUEST']._serialized_start=154
-  _globals['_HEALTHREQUEST']._serialized_end=188
-  _globals['_HEALTHRESPONSE']._serialized_start=190
-  _globals['_HEALTHRESPONSE']._serialized_end=252
-  _globals['_NODESERVICE']._serialized_start=255
-  _globals['_NODESERVICE']._serialized_end=428
+  _globals['_PINGRESPONSE']._serialized_start=96
+  _globals['_PINGRESPONSE']._serialized_end=257
+  _globals['_HEALTHREQUEST']._serialized_start=259
+  _globals['_HEALTHREQUEST']._serialized_end=293
+  _globals['_HEALTHRESPONSE']._serialized_start=295
+  _globals['_HEALTHRESPONSE']._serialized_end=357
+  _globals['_NODESERVICE']._serialized_start=360
+  _globals['_NODESERVICE']._serialized_end=533
 # @@protoc_insertion_point(module_scope)

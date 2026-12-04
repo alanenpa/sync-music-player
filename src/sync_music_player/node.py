@@ -13,11 +13,15 @@ from sync_music_player.etcd_playback import DEFAULT_KEY, EtcdPlayback
 from sync_music_player.rpc import RpcClient, RpcServer
 
 
+DEFAULT_LEAD_TIME = 5.0
+DEFAULT_SYNC_INTERVAL = 30.0
+
+
 class MusicSyncNode:
     def __init__(
         self, node_id, listen_address, peers, *, etcd_endpoints, role="follower",
-        leader_id=None, no_audio=False, lead_time=5.0, etcd_key=DEFAULT_KEY,
-        sync_interval=30.0,
+        leader_id=None, no_audio=False, lead_time=DEFAULT_LEAD_TIME, etcd_key=DEFAULT_KEY,
+        sync_interval=DEFAULT_SYNC_INTERVAL, audio_latency_s=0.0,
     ):
         self.node_id = node_id
         if role not in ("leader", "follower"):
@@ -33,11 +37,17 @@ class MusicSyncNode:
         if not self.etcd_endpoints:
             raise ValueError("At least one etcd endpoint is required")
         self.etcd_key = etcd_key
+        if not math.isfinite(lead_time) or lead_time <= 0:
+            raise ValueError("--lead-time must be positive and finite.")
+        if not math.isfinite(sync_interval) or sync_interval <= 0:
+            raise ValueError("--sync-interval must be positive and finite.")
+        if not math.isfinite(audio_latency_s) or audio_latency_s < 0:
+            raise ValueError("--audio-latency-ms must be non-negative and finite.")
         self.lead_time = lead_time
         self.sync_interval = sync_interval
-        self.clock = ClockSync()
+        self.clock = ClockSync(is_reference=(role == "leader"))
         self.last_clock_sync = None
-        self.audio = AudioPlayer(no_audio=no_audio)
+        self.audio = AudioPlayer(no_audio=no_audio, output_latency_s=audio_latency_s)
         self._peer_client = RpcClient()
         self._peer_server = RpcServer(node_id, listen_address, self._playback_ready)
         self._etcd = None
@@ -65,14 +75,11 @@ class MusicSyncNode:
         self._watch_task = asyncio.create_task(self._etcd.follow(self.apply_playback))
 
     async def _sync_clock(self):
-        try:
-            await self.clock.sync(
-                self._peer_client, self.leader_id, self.peers[self.leader_id], self.node_id,
-            )
-        except (grpc.aio.AioRpcError, ValueError) as exc:
-            logging.warning("Clock sync with %s failed: %s", self.leader_id, exc)
-            return
-        self.last_clock_sync = time.monotonic()
+        result = await self.clock.sync(
+            self._peer_client, self.leader_id, self.peers[self.leader_id], self.node_id,
+        )
+        if result is not None:
+            self.last_clock_sync = time.monotonic()
 
     async def _sync_time_to_leader_loop(self):
         while True:
@@ -104,14 +111,14 @@ class MusicSyncNode:
         return await self._etcd.publish({
             "action": "play",
             "track_path": track_path,
-            "start_at_unix": time.time() + self.lead_time,
+            "start_at_leader_monotonic": self.clock.leader_now() + self.lead_time,
         })
 
     async def publish_stop(self):
         self._require_leader()
         return await self._etcd.publish({"action": "stop"})
 
-    async def apply_playback(self, value):
+    async def apply_playback(self, value, *, from_snapshot=False):
         if value is None:
             await self.audio.stop_playback()
             return
@@ -125,7 +132,10 @@ class MusicSyncNode:
             if action != "play":
                 raise ValueError(f"Unknown playback action: {action!r}")
             track_path = command["track_path"]
-            start_at = command["start_at_unix"]
+            if "start_at_leader_monotonic" not in command and "start_at_unix" in command:
+                logging.info("Skipping legacy Unix-timestamp playback record")
+                return
+            start_at = command["start_at_leader_monotonic"]
             if not isinstance(track_path, str) or not track_path.strip() or "\0" in track_path:
                 raise ValueError("Invalid track path")
             if type(start_at) not in (int, float) or not math.isfinite(start_at):
@@ -134,15 +144,15 @@ class MusicSyncNode:
             logging.warning("Ignoring invalid etcd playback state: %s", exc)
             return
 
-        if self.role == "follower" and self.last_clock_sync is None:
+        if not self.clock.synced:
             logging.warning("Skipping etcd playback: no clock offset from %s", self.leader_id)
             return
-        delay_s = self.clock.delay_until(start_at)
-        if delay_s <= 0:
-            logging.info("Skipping expired etcd playback: track=%s start_at=%.3f", track_path, start_at)
+        local_deadline = self.clock.to_local(start_at)
+        if from_snapshot and local_deadline <= time.monotonic():
+            logging.info("Skipping expired etcd snapshot playback: track=%s", track_path)
             return
         try:
-            await self.audio.schedule_play(track_path, delay_s)
+            await self.audio.schedule_play(track_path, local_deadline)
         except (OSError, ValueError) as exc:
             logging.warning("Could not schedule etcd playback: %s", exc)
 

@@ -43,7 +43,7 @@ class EtcdPlayback:
                 current = snapshot.kvs[0] if snapshot.kvs else None
                 revision = current.mod_revision if current else 0
                 if revision != last_revision:
-                    await apply_playback(current.value if current else None)
+                    await apply_playback(current.value if current else None, from_snapshot=True)
                     last_revision = revision
 
                 watch = rpc.WatchStub(channel).Watch()

@@ -14,7 +14,12 @@ class RpcServer(node_pb2_grpc.NodeServiceServicer):
         self._server = None
 
     async def Ping(self, request, context):
-        return node_pb2.PingResponse(responder_id=self.node_id, server_time=time.time())
+        t1 = time.monotonic()
+        return node_pb2.PingResponse(
+            responder_id=self.node_id,
+            server_recv_time=t1,
+            server_send_time=time.monotonic(),
+        )
 
     async def Health(self, request, context):
         logging.debug("Received direct peer health check from %s", request.sender_id)

@@ -6,7 +6,7 @@ import sys
 import time
 
 from sync_music_player.etcd_playback import DEFAULT_KEY
-from sync_music_player.node import MusicSyncNode
+from sync_music_player.node import DEFAULT_LEAD_TIME, DEFAULT_SYNC_INTERVAL, MusicSyncNode
 
 
 def parse_peers(specs):
@@ -47,8 +47,12 @@ async def run(node):
                         print(f"  Clock: waiting for a successful ping to {node.leader_id}")
                     else:
                         age = time.monotonic() - node.last_clock_sync
-                        print(f"  Clock: leader={node.leader_id} offset={node.clock.offset_s * 1000:+.1f} ms "
-                              f"RTT={node.clock.last_rtt_s * 1000:.1f} ms, last synced {age:.1f}s ago")
+                        print(
+                            f"  Clock: leader={node.leader_id} offset={node.clock.offset_s * 1000:+.1f} ms "
+                            f"RTT={node.clock.last_rtt_s * 1000:.1f} ms "
+                            f"estimated error=±{node.clock.error_bound_s * 1000:.1f} ms, "
+                            f"last synced {age:.1f}s ago"
+                        )
                 for peer_id, health in (await node.check_peers()).items():
                     print(f"  - {peer_id}: {health}")
             elif cmd == "play" and len(parts) >= 2:
@@ -80,6 +84,10 @@ def main():
     parser.add_argument("--etcd-endpoints", required=True, nargs="+", metavar="HOST:PORT", help="etcd v3 client endpoints.")
     parser.add_argument("--etcd-key", default=DEFAULT_KEY, help="Shared etcd key for this playback group.")
     parser.add_argument("--no-audio", action="store_true", help="Disable pygame audio initialization.")
+    parser.add_argument("--audio-latency-ms", type=float, default=0.0, help="Local audio output latency in milliseconds.")
+    parser.add_argument("--lead-time", type=float, default=DEFAULT_LEAD_TIME, help="Seconds before playback starts (default: 5).")
+    parser.add_argument("--sync-interval", type=float, default=DEFAULT_SYNC_INTERVAL,
+                        help="Seconds between clock sync rounds (default: 30).")
     args = parser.parse_args()
 
     if not args.etcd_key.strip():
@@ -90,6 +98,8 @@ def main():
         node = MusicSyncNode(
             args.id, args.listen, peers, etcd_endpoints=args.etcd_endpoints, role=args.role,
             leader_id=args.leader_id, no_audio=args.no_audio, etcd_key=args.etcd_key,
+            lead_time=args.lead_time, sync_interval=args.sync_interval,
+            audio_latency_s=args.audio_latency_ms / 1000,
         )
     except ValueError as exc:
         parser.error(str(exc))

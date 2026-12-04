@@ -19,16 +19,19 @@ class RpcClient:
         return node_pb2_grpc.NodeServiceStub(channel)
 
     async def ping(self, peer_id, peer_address, sender_id):
+        """Return local send/receive and peer receive/send monotonic timestamps."""
         stub = self._stub(peer_address)
-        t0 = time.time()
+        t0 = time.monotonic()
         response = await stub.Ping(
             node_pb2.PingRequest(sender_id=sender_id, client_send_time=t0),
-            timeout=self.timeout,
+            timeout=min(self.timeout, 1.0),
         )
-        t1 = time.time()
+        t3 = time.monotonic()
         if response.responder_id != peer_id:
             raise ValueError(f"Expected peer {peer_id!r}, got {response.responder_id!r}")
-        return t0, response.server_time, t1
+        if not (response.HasField("server_recv_time") and response.HasField("server_send_time")):
+            raise ValueError(f"Peer {peer_id!r} does not provide both clock timestamps")
+        return t0, response.server_recv_time, response.server_send_time, t3
 
     async def health(self, peer_address, sender_id):
         stub = self._stub(peer_address)

@@ -1,25 +1,29 @@
 import asyncio
 import logging
+import time
 from pathlib import Path
 
 import pygame
 
+SPIN_S = 0.005
+
 
 class AudioPlayer:
-    def __init__(self, no_audio=False):
+    def __init__(self, no_audio=False, output_latency_s=0.0):
         self._no_audio = no_audio           # --no-audio flag disables audio playback
-        self._mixer_initialized = False  
+        self._mixer_initialized = False
         self._pending_task = None
         self._playback_lock = asyncio.Lock()
+        self._output_latency_s = output_latency_s
 
     def setup_audio(self):
         """Tries to initialize mixer if audio is enabled and not already initialized."""
         if self._no_audio or self._mixer_initialized:
             return
         try:
-            pygame.mixer.init()
+            pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
             self._mixer_initialized = True
-            logging.info("Initialized pygame.mixer")
+            logging.info(f"Initialized pygame.mixer: {pygame.mixer.get_init()}")
         except pygame.error as exc:
             logging.error(f"Failed to initialize pygame.mixer; continuing without audio: {exc}")
 
@@ -30,14 +34,19 @@ class AudioPlayer:
             await asyncio.gather(self._pending_task, return_exceptions=True)
         self._pending_task = None
 
-    async def schedule_play(self, track_path, delay_s):
-        deadline = asyncio.get_running_loop().time() + delay_s
+    async def schedule_play(self, track_path, local_deadline):
+        """Schedule an absolute start time on this player's monotonic clock."""
         resolved = Path(track_path)
         if not resolved.is_file():
             raise FileNotFoundError(f"Audio file not found: '{track_path}'")
+        # Submit audio early enough to account for the configured device latency.
+        deadline = local_deadline - self._output_latency_s
         async with self._playback_lock:
             await self._cancel_scheduled_play()
-            logging.info(f"Scheduled playback: track={track_path} delay_ms={delay_s * 1000.0:.1f}")
+            logging.info(
+                "Scheduled playback: track=%s in_ms=%.1f output_latency_ms=%.1f",
+                track_path, (deadline - time.monotonic()) * 1000, self._output_latency_s * 1000,
+            )
             self._pending_task = asyncio.create_task(self._play_at(str(resolved), deadline))
 
     async def stop_playback(self):
@@ -51,12 +60,21 @@ class AudioPlayer:
         try:
             if self._mixer_initialized:
                 pygame.mixer.music.load(track_path)
-            delay_s = deadline - asyncio.get_running_loop().time()
-            if delay_s > 0:
-                await asyncio.sleep(delay_s)
+
+            remaining = deadline - time.monotonic()
+            if remaining > SPIN_S:
+                await asyncio.sleep(remaining - SPIN_S)
+            # Spin only for the final few milliseconds to reduce scheduling jitter.
+            while time.monotonic() < deadline:
+                pass
+
+            late_s = max(time.monotonic() - deadline, 0.0)
             if self._mixer_initialized:
-                pygame.mixer.music.play()
-            logging.info(f"Playback started: track={track_path}")
+                if late_s > 0.02:
+                    pygame.mixer.music.play(start=late_s)
+                else:
+                    pygame.mixer.music.play()
+            logging.info(f"Playback started: track={track_path} late_ms={late_s*1000:.1f}")
         except asyncio.CancelledError:
             logging.info(f"Scheduled playback cancelled: track={track_path}")
             raise
