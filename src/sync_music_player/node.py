@@ -2,12 +2,11 @@ import asyncio
 import json
 import logging
 import math
-from pathlib import Path
 import time
 
 import grpc
 
-from sync_music_player.audio import AudioPlayer
+from sync_music_player.audio import AudioPlayer, resolve_track
 from sync_music_player.clock import ClockSync, DEFAULT_SYNC_INTERVAL
 from sync_music_player.etcd_playback import DEFAULT_KEY, EtcdPlayback
 from sync_music_player.rpc import RpcClient, RpcServer
@@ -124,13 +123,12 @@ class MusicSyncNode:
         if self.role != "leader":
             raise PermissionError("Only the leader can publish playback commands.")
 
-    async def publish_play(self, track_path):
+    async def publish_play(self, track_name):
         self._require_leader()
-        if not Path(track_path).is_file():
-            raise FileNotFoundError(f"Audio file not found: '{track_path}'")
+        resolved = resolve_track(track_name, self.audio.tracks_dir)
         return await self._etcd.publish({
             "action": "play",
-            "track_path": track_path,
+            "track_path": resolved.name,
             "start_at_leader_monotonic": self.clock.leader_now() + self.lead_time,
         })
 

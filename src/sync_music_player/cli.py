@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 
+from sync_music_player.audio import list_tracks
 from sync_music_player.etcd_playback import DEFAULT_KEY
 from sync_music_player.node import DEFAULT_LEAD_TIME, DEFAULT_SYNC_INTERVAL, MusicSyncNode
 
@@ -83,6 +84,18 @@ async def _handle_play(node, track_path):
     try:
         revision = await node.publish_play(track_path)
         print(f"Play published to etcd at revision {revision}.")
+    except FileNotFoundError as exc:
+        print(f"Play failed: {exc}")
+        tracks = list_tracks(node.audio.tracks_dir)
+        if tracks:
+            shown = tracks[:5]
+            header = (
+                f"Available tracks (first {len(shown)} of {len(tracks)}):"
+                if len(tracks) > 5 else "Available tracks:"
+            )
+            print(header)
+            for name in shown:
+                print(f"  - {name}")
     except Exception as exc:
         print(f"Play failed: {exc}")
 
@@ -97,7 +110,7 @@ async def _handle_stop(node):
 
 
 async def run(node):
-    commands = "Commands: play <file>, stop, status, quit"
+    commands = "Commands: play <track>, stop, status, quit"
     loop = asyncio.get_running_loop()
     stop_event = asyncio.Event()
     registered_signals = []

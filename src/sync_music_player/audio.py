@@ -6,14 +6,53 @@ from pathlib import Path
 
 import pygame
 
+DEFAULT_TRACKS_DIR = Path("tracks")
+
+
+def resolve_track(track_name, tracks_dir=DEFAULT_TRACKS_DIR):
+    """Resolve a track name inside tracks_dir by filename or stem."""
+    if not isinstance(track_name, str):
+        raise ValueError(f"Invalid track name: '{track_name}'")
+    name = track_name.strip()
+    if not name or "\0" in name or "/" in name or "\\" in name or name in (".", ".."):
+        raise ValueError(f"Invalid track name: '{track_name}'")
+
+    base = Path(tracks_dir)
+    exact = base / name
+    if exact.is_file():
+        return exact
+
+    matches = sorted(
+        path for path in base.iterdir()
+        if path.is_file() and path.stem == name
+    ) if base.is_dir() else []
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        names = ", ".join(path.name for path in matches)
+        raise ValueError(f"Ambiguous track name '{track_name}': matches {names}")
+    raise FileNotFoundError(f"Audio file not found in '{base}': '{track_name}'")
+
+
+def list_tracks(tracks_dir=DEFAULT_TRACKS_DIR):
+    """Return sorted filenames of non-hidden regular files in tracks_dir."""
+    base = Path(tracks_dir)
+    if not base.is_dir():
+        return []
+    return sorted(
+        path.name for path in base.iterdir()
+        if path.is_file() and not path.name.startswith(".")
+    )
+
 
 class AudioPlayer:
-    def __init__(self, no_audio=False, output_latency_s=0.0):
+    def __init__(self, no_audio=False, output_latency_s=0.0, tracks_dir=DEFAULT_TRACKS_DIR):
         self._no_audio = no_audio           # --no-audio flag disables audio playback
         self._mixer_initialized = False
         self._pending_task = None
         self._playback_lock = asyncio.Lock()
         self._output_latency_s = output_latency_s
+        self.tracks_dir = Path(tracks_dir)
 
     def setup_audio(self):
         """Tries to initialize mixer if audio is enabled and not already initialized."""
@@ -33,17 +72,15 @@ class AudioPlayer:
             await asyncio.gather(self._pending_task, return_exceptions=True)
         self._pending_task = None
 
-    async def schedule_play(self, track_path, local_deadline):
+    async def schedule_play(self, track_name, local_deadline):
         """Schedule an absolute start time on this player's monotonic clock."""
-        resolved = Path(track_path)
-        if not resolved.is_file():
-            raise FileNotFoundError(f"Audio file not found: '{track_path}'")
+        resolved = resolve_track(track_name, self.tracks_dir)
         # Submit audio early enough to account for the configured device latency.
         deadline = local_deadline - self._output_latency_s
         async with self._playback_lock:
             await self._cancel_scheduled_play()
             logging.info(
-                f"Scheduled playback: track={track_path} "
+                f"Scheduled playback: track={resolved.name} "
                 f"in_ms={(deadline - time.monotonic()) * 1000:.1f} "
                 f"output_latency_ms={self._output_latency_s * 1000:.1f}"
             )
