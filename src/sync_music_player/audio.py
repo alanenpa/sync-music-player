@@ -47,7 +47,7 @@ class AudioPlayer:
                 f"in_ms={(deadline - time.monotonic()) * 1000:.1f} "
                 f"output_latency_ms={self._output_latency_s * 1000:.1f}"
             )
-            self._pending_task = asyncio.create_task(self._play_at(str(resolved), deadline))
+            self._pending_task = asyncio.create_task(self._play_at(resolved, deadline))
 
     async def stop_playback(self):
         async with self._playback_lock:
@@ -60,14 +60,14 @@ class AudioPlayer:
         try:
             data = None
             if self._mixer_initialized:
-                data = await asyncio.to_thread(Path(track_path).read_bytes)
+                data = await asyncio.to_thread(track_path.read_bytes)
 
             remaining = deadline - time.monotonic()
             if remaining > 0:
                 await asyncio.sleep(remaining)
 
             if self._mixer_initialized:
-                pygame.mixer.music.load(io.BytesIO(data), Path(track_path).name)
+                pygame.mixer.music.load(io.BytesIO(data), track_path.name)
                 late_s = max(time.monotonic() - deadline, 0.0)
                 if late_s > 0.02:
                     pygame.mixer.music.play(start=late_s)
