@@ -1,11 +1,10 @@
 import asyncio
+import io
 import logging
 import time
 from pathlib import Path
 
 import pygame
-
-SPIN_S = 0.005
 
 
 class AudioPlayer:
@@ -58,15 +57,16 @@ class AudioPlayer:
 
     async def _play_at(self, track_path, deadline):
         try:
+            data = None
+            if self._mixer_initialized:
+                data = await asyncio.to_thread(Path(track_path).read_bytes)
+
             remaining = deadline - time.monotonic()
-            if remaining > SPIN_S:
-                await asyncio.sleep(remaining - SPIN_S)
-            # Spin only for the final few milliseconds to reduce scheduling jitter.
-            while time.monotonic() < deadline:
-                pass
+            if remaining > 0:
+                await asyncio.sleep(remaining)
 
             if self._mixer_initialized:
-                pygame.mixer.music.load(track_path)
+                pygame.mixer.music.load(io.BytesIO(data), Path(track_path).name)
             late_s = max(time.monotonic() - deadline, 0.0)
             if self._mixer_initialized:
                 if late_s > 0.02:
@@ -77,16 +77,17 @@ class AudioPlayer:
         except asyncio.CancelledError:
             logging.info(f"Scheduled playback cancelled: track={track_path}")
             raise
-        except pygame.error as exc:
+        except (pygame.error, OSError) as exc:
             logging.error(f"Audio playback failed: track={track_path} error={exc}")
 
     async def close_audio(self):
-        await self._cancel_scheduled_play()
-        if self._mixer_initialized:
-            try:
-                pygame.mixer.music.stop()
-                pygame.mixer.quit()
-            except pygame.error as exc:
-                logging.error(f"Error closing pygame.mixer: {exc}")
-            finally:
-                self._mixer_initialized = False
+        async with self._playback_lock:
+            await self._cancel_scheduled_play()
+            if self._mixer_initialized:
+                try:
+                    pygame.mixer.music.stop()
+                    pygame.mixer.quit()
+                except pygame.error as exc:
+                    logging.error(f"Error closing pygame.mixer: {exc}")
+                finally:
+                    self._mixer_initialized = False
