@@ -19,7 +19,13 @@ class EtcdPlayback:
         self._endpoints = endpoints
         self._channels = [
             grpc.aio.insecure_channel(
-                endpoint, options=(("grpc.keepalive_time_ms", 30_000),),
+                endpoint,
+                options=(
+                    ("grpc.keepalive_time_ms", 30_000),
+                    ("grpc.initial_reconnect_backoff_ms", 500),
+                    ("grpc.min_reconnect_backoff_ms", 500),
+                    ("grpc.max_reconnect_backoff_ms", 1_000),
+                ),
             )
             for endpoint in endpoints
         ]
