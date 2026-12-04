@@ -58,6 +58,44 @@ async def _wait_or_stop(awaitable, stop_event):
     return False, None
 
 
+async def _handle_status(node):
+    """Print local node, etcd watch, follower clock sync, and peer health status."""
+    endpoint = node.watching_endpoint
+    watch = f"watching via {endpoint}" if endpoint else "connecting"
+    print(f"Node '{node.node_id}' | role={node.role} | etcd {watch} | key={node.etcd_key}")
+    if node.role == "follower":
+        if node.clock.last_sync_s is None:
+            print(f"  Clock: waiting for a successful ping to {node.leader_id}")
+        else:
+            age = time.monotonic() - node.clock.last_sync_s
+            print(
+                f"  Clock: leader={node.leader_id} offset={node.clock.offset_s * 1000:+.1f} ms "
+                f"RTT={node.clock.last_rtt_s * 1000:.1f} ms "
+                f"estimated error=±{node.clock.error_bound_s * 1000:.1f} ms, "
+                f"last synced {age:.1f}s ago"
+            )
+    for peer_id, health in (await node.check_peers()).items():
+        print(f"  - {peer_id}: {health}")
+
+
+async def _handle_play(node, track_path):
+    """Publish a play command to etcd and print the result."""
+    try:
+        revision = await node.publish_play(track_path)
+        print(f"Play published to etcd at revision {revision}.")
+    except Exception as exc:
+        print(f"Play failed: {exc}")
+
+
+async def _handle_stop(node):
+    """Publish a stop command to etcd and print the result."""
+    try:
+        revision = await node.publish_stop()
+        print(f"Stop published to etcd at revision {revision}.")
+    except Exception as exc:
+        print(f"Stop failed: {exc}")
+
+
 async def run(node):
     commands = "Commands: play <file>, stop, status, quit"
     loop = asyncio.get_running_loop()
@@ -95,34 +133,11 @@ async def run(node):
             if cmd in ("quit", "exit"):
                 break
             if cmd == "status":
-                endpoint = node.watching_endpoint
-                watch = f"watching via {endpoint}" if endpoint else "connecting"
-                print(f"Node '{node.node_id}' | role={node.role} | etcd {watch} | key={node.etcd_key}")
-                if node.role == "follower":
-                    if node.clock.last_sync_s is None:
-                        print(f"  Clock: waiting for a successful ping to {node.leader_id}")
-                    else:
-                        age = time.monotonic() - node.clock.last_sync_s
-                        print(
-                            f"  Clock: leader={node.leader_id} offset={node.clock.offset_s * 1000:+.1f} ms "
-                            f"RTT={node.clock.last_rtt_s * 1000:.1f} ms "
-                            f"estimated error=±{node.clock.error_bound_s * 1000:.1f} ms, "
-                            f"last synced {age:.1f}s ago"
-                        )
-                for peer_id, health in (await node.check_peers()).items():
-                    print(f"  - {peer_id}: {health}")
+                await _handle_status(node)
             elif cmd == "play" and len(parts) >= 2:
-                try:
-                    revision = await node.publish_play(parts[1])
-                    print(f"Play published to etcd at revision {revision}.")
-                except Exception as exc:
-                    print(f"Play failed: {exc}")
+                await _handle_play(node, parts[1])
             elif cmd == "stop" and len(parts) == 1:
-                try:
-                    revision = await node.publish_stop()
-                    print(f"Stop published to etcd at revision {revision}.")
-                except Exception as exc:
-                    print(f"Stop failed: {exc}")
+                await _handle_stop(node)
             else:
                 print(commands)
     finally:
