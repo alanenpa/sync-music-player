@@ -33,11 +33,22 @@ class EtcdPlayback:
         self.watching_endpoint = None
 
     async def publish(self, command):
-        kv = rpc.KVStub(self._channels[self._endpoint_index])
         request = pb.PutRequest(key=self._key, value=json.dumps(command).encode())
         # A timed-out write may have succeeded. Retrying could overwrite a newer command.
-        response = await kv.Put(request, timeout=3)
-        return response.header.revision
+        start_index = self._endpoint_index
+        for offset in range(len(self._channels)):
+            idx = (start_index + offset) % len(self._channels)
+            kv = rpc.KVStub(self._channels[idx])
+            try:
+                response = await kv.Put(request, timeout=3)
+                self._endpoint_index = idx
+                return response.header.revision
+            except grpc.aio.AioRpcError as exc:
+                if exc.code() != grpc.StatusCode.UNAVAILABLE:
+                    self._endpoint_index = (idx + 1) % len(self._channels)
+                    raise
+                if offset == len(self._channels) - 1:
+                    raise
 
     async def follow(self, apply_playback):
         last_revision = None
