@@ -68,12 +68,13 @@ class AudioPlayer:
 
             if self._mixer_initialized:
                 pygame.mixer.music.load(io.BytesIO(data), Path(track_path).name)
-            late_s = max(time.monotonic() - deadline, 0.0)
-            if self._mixer_initialized:
+                late_s = max(time.monotonic() - deadline, 0.0)
                 if late_s > 0.02:
                     pygame.mixer.music.play(start=late_s)
                 else:
                     pygame.mixer.music.play()
+            else:
+                late_s = max(time.monotonic() - deadline, 0.0)
             logging.info(f"Playback started: track={track_path} late_ms={late_s*1000:.1f}")
         except asyncio.CancelledError:
             logging.info(f"Scheduled playback cancelled: track={track_path}")
