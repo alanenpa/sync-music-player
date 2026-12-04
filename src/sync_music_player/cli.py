@@ -1,5 +1,6 @@
 from argparse import ArgumentParser
 import asyncio
+from contextlib import contextmanager
 import logging
 from pathlib import Path
 import signal
@@ -11,13 +12,19 @@ from sync_music_player.audio import list_tracks
 from sync_music_player.etcd_playback import DEFAULT_KEY
 from sync_music_player.node import DEFAULT_LEAD_TIME, DEFAULT_SYNC_INTERVAL, MusicSyncNode
 
+MAX_TRACK_SUGGESTIONS = 5
+
 
 def parse_peers(specs):
     peers = {}
     for spec in specs:
-        peer_id, peer_addr = (part.strip() for part in (spec.split("=", 1) if "=" in spec else (spec, spec)))
+        raw_id, raw_addr = spec.split("=", 1) if "=" in spec else (spec, spec)
+        peer_id = raw_id.strip()
+        peer_addr = raw_addr.strip()
         if not peer_id or not peer_addr:
             raise ValueError(f"Invalid peer '{spec}': expected 'node_id=host:port'.")
+        if peer_id in peers:
+            raise ValueError(f"Duplicate peer ID '{peer_id}'.")
         peers[peer_id] = peer_addr
     return peers
 
@@ -59,6 +66,24 @@ async def _wait_or_stop(awaitable, stop_event):
     return False, None
 
 
+@contextmanager
+def _shutdown_signals(loop):
+    """Register SIGINT/SIGTERM handlers that set an asyncio.Event and clean them up on exit."""
+    stop_event = asyncio.Event()
+    registered = []
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop_event.set)
+            registered.append(sig)
+        except NotImplementedError:
+            pass
+    try:
+        yield stop_event
+    finally:
+        for sig in registered:
+            loop.remove_signal_handler(sig)
+
+
 async def _handle_status(node):
     """Print local node, etcd watch, follower clock sync, and peer health status."""
     endpoint = node.watching_endpoint
@@ -89,16 +114,27 @@ async def _handle_play(node, track_name):
         print(f"Play failed: {exc}")
         tracks = list_tracks(node.audio.tracks_dir)
         if tracks:
-            shown = tracks[:5]
+            shown = tracks[:MAX_TRACK_SUGGESTIONS]
             header = (
                 f"Available tracks (first {len(shown)} of {len(tracks)}):"
-                if len(tracks) > 5 else "Available tracks:"
+                if len(tracks) > MAX_TRACK_SUGGESTIONS else "Available tracks:"
             )
             print(header)
             for name in shown:
                 print(f"  - {name}")
     except Exception as exc:
         print(f"Play failed: {exc}")
+
+
+async def _handle_tracks(node):
+    """Print available audio files in the configured tracks directory."""
+    tracks = list_tracks(node.audio.tracks_dir)
+    if not tracks:
+        print(f"No tracks found in '{node.audio.tracks_dir}'.")
+        return
+    print("Available tracks:")
+    for name in tracks:
+        print(f"  - {name}")
 
 
 async def _handle_stop(node):
@@ -111,56 +147,49 @@ async def _handle_stop(node):
 
 
 async def run(node):
-    commands = "Commands: play <track>, stop, status, quit"
+    commands = "Commands: play <track>, stop, tracks, status, quit"
     loop = asyncio.get_running_loop()
-    stop_event = asyncio.Event()
-    registered_signals = []
-    for sig in (signal.SIGINT, signal.SIGTERM):
+    with _shutdown_signals(loop) as stop_event:
         try:
-            loop.add_signal_handler(sig, stop_event.set)
-            registered_signals.append(sig)
-        except NotImplementedError:
-            pass
+            started, _ = await _wait_or_stop(node.start(), stop_event)
+            if not started or stop_event.is_set():
+                return
+            print(commands, flush=True)
+            input_queue, request_next = _start_input_reader(loop, f"[{node.node_id}]> ")
+            while not stop_event.is_set():
+                # Read user input without blocking the event loop
+                request_next.set()
+                got_line, line = await _wait_or_stop(input_queue.get(), stop_event)
+                if not got_line:
+                    print()
+                    break
+                if line is None:
+                    await stop_event.wait()  # In case of ctrl + D or uninteractive terminal, wait for a signal to exit gracefully
+                    break
 
-    try:
-        started, _ = await _wait_or_stop(node.start(), stop_event)
-        if not started or stop_event.is_set():
-            return
-        print(commands, flush=True)
-        input_queue, request_next = _start_input_reader(loop, f"[{node.node_id}]> ")
-        while not stop_event.is_set():
-            # Read user input without blocking the event loop
-            request_next.set()
-            got_line, line = await _wait_or_stop(input_queue.get(), stop_event)
-            if not got_line:
-                print()
-                break
-            if line is None:
-                await stop_event.wait()  # In case of ctrl + D or uninteractive terminal, wait for a signal to exit gracefully
-                break
+                parts = line.strip().split(maxsplit=1)
+                if not parts:
+                    continue
+                cmd = parts[0].lower()
 
-            parts = line.strip().split(maxsplit=1)
-            if not parts:
-                continue
-            cmd = parts[0].lower()
-
-            if cmd in ("quit", "exit"):
-                break
-            if cmd == "status":
-                await _handle_status(node)
-            elif cmd == "play" and len(parts) >= 2:
-                await _handle_play(node, parts[1])
-            elif cmd == "stop" and len(parts) == 1:
-                await _handle_stop(node)
-            else:
-                print(commands)
-    finally:
-        for sig in registered_signals:
-            loop.remove_signal_handler(sig)
-        await node.shutdown()
+                if cmd in ("quit", "exit"):
+                    break
+                if cmd == "status" and len(parts) == 1:
+                    await _handle_status(node)
+                elif cmd == "tracks" and len(parts) == 1:
+                    await _handle_tracks(node)
+                elif cmd == "play" and len(parts) >= 2:
+                    await _handle_play(node, parts[1])
+                elif cmd == "stop" and len(parts) == 1:
+                    await _handle_stop(node)
+                else:
+                    print(commands)
+        finally:
+            await node.shutdown()
 
 
-def main():
+def _build_parser():
+    """Build and return the CLI argument parser."""
     parser = ArgumentParser(prog="sync-music-player", description="Synchronized music player using etcd over gRPC.")
     parser.add_argument("--id", required=True, help="Unique node ID (e.g., node-1).")
     parser.add_argument("--role", choices=["leader", "follower"], default="follower",
@@ -175,6 +204,11 @@ def main():
     parser.add_argument("--lead-time", type=float, default=DEFAULT_LEAD_TIME, help="Seconds before playback starts (default: 5).")
     parser.add_argument("--sync-interval", type=float, default=DEFAULT_SYNC_INTERVAL,
                         help="Seconds between clock sync rounds (default: 30).")
+    return parser
+
+
+def main():
+    parser = _build_parser()
     args = parser.parse_args()
 
     try:
@@ -189,7 +223,7 @@ def main():
         parser.error(str(exc))
 
     Path("logs").mkdir(exist_ok=True)
-    log_path = Path("logs") / f"{args.id}.log"
+    log_path = Path("logs") / f"{node.node_id}.log"
     logging.basicConfig(filename=log_path, level=logging.INFO, format="%(levelname)s: %(message)s")
     print(f"Logging to {log_path}")
 

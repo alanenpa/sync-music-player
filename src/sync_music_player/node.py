@@ -40,12 +40,17 @@ class MusicSyncNode:
         leader_id=None, no_audio=False, lead_time=DEFAULT_LEAD_TIME, etcd_key=DEFAULT_KEY,
         sync_interval=DEFAULT_SYNC_INTERVAL, audio_latency_s=0.0,
     ):
-        self.node_id = node_id
+        if not isinstance(node_id, str):
+            raise ValueError("--id must be a non-blank name without path separators.")
+        clean_id = node_id.strip()
+        if not clean_id or "\0" in clean_id or "/" in clean_id or "\\" in clean_id or clean_id in (".", ".."):
+            raise ValueError("--id must be a non-blank name without path separators.")
+        self.node_id = clean_id
         if role not in ("leader", "follower"):
             raise ValueError(f"Invalid role: {role!r}")
         self.role = role
         self.peers = dict(peers)
-        if role == "follower" and (leader_id == node_id or leader_id not in self.peers):
+        if role == "follower" and (leader_id == self.node_id or leader_id not in self.peers):
             raise ValueError("A follower needs --leader-id matching another node in --peers.")
         if role == "leader" and leader_id is not None:
             raise ValueError("--leader-id only applies to followers.")
@@ -67,7 +72,7 @@ class MusicSyncNode:
         self.clock = ClockSync(is_reference=(role == "leader"), sync_interval=sync_interval)
         self.audio = AudioPlayer(no_audio=no_audio, output_latency_s=audio_latency_s)
         self._peer_client = RpcClient()
-        self._peer_server = RpcServer(node_id, listen_address, lambda: self.watching_endpoint is not None)
+        self._peer_server = RpcServer(self.node_id, listen_address, lambda: self.watching_endpoint is not None)
         self._etcd = None
         self._watch_task = None
         self._clock_task = None

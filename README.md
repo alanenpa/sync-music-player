@@ -49,6 +49,7 @@ Use the same `--etcd-key` across a playback group (default `/sync-player/playbac
 
 - `play <track>` — Publish a track from `tracks/` from the leader with a five-second lead time (by filename or name without extension, e.g. `play blinkmoth` or `play verclub.mp3`).
 - `stop` — Stop current or scheduled playback across the group from the leader.
+- `tracks` — List available audio files in `tracks/`.
 - `status` — Show the local role, etcd watch connection, and the follower's clock offset, estimated error, round-trip time, and time since the last sync. Query configured peers for their watch status and response time.
 - `quit` / `exit` — Shut down the node gracefully (also handled on `Ctrl+C` and `SIGTERM`).
 
