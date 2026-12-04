@@ -14,10 +14,10 @@ from sync_music_player.node import DEFAULT_LEAD_TIME, DEFAULT_SYNC_INTERVAL, Mus
 def parse_peers(specs):
     peers = {}
     for spec in specs:
-        peer_id, peer_addr = spec.split("=", 1) if "=" in spec else (spec, spec)
-        if not peer_id.strip() or not peer_addr.strip():
+        peer_id, peer_addr = (part.strip() for part in (spec.split("=", 1) if "=" in spec else (spec, spec)))
+        if not peer_id or not peer_addr:
             raise ValueError(f"Invalid peer '{spec}': expected 'node_id=host:port'.")
-        peers[peer_id.strip()] = peer_addr.strip()
+        peers[peer_id] = peer_addr
     return peers
 
 

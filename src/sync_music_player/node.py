@@ -70,7 +70,7 @@ class MusicSyncNode:
         self.clock = ClockSync(is_reference=(role == "leader"), sync_interval=sync_interval)
         self.audio = AudioPlayer(no_audio=no_audio, output_latency_s=audio_latency_s)
         self._peer_client = RpcClient()
-        self._peer_server = RpcServer(node_id, listen_address, self._playback_ready)
+        self._peer_server = RpcServer(node_id, listen_address, lambda: self.watching_endpoint is not None)
         self._etcd = None
         self._watch_task = None
         self._clock_task = None
@@ -79,9 +79,6 @@ class MusicSyncNode:
     @property
     def watching_endpoint(self):
         return self._etcd.watching_endpoint if self._etcd is not None else None
-
-    def _playback_ready(self):
-        return self.watching_endpoint is not None
 
     async def start(self):
         logging.info(
