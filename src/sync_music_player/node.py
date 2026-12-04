@@ -103,7 +103,10 @@ class MusicSyncNode:
     async def _sync_time_to_leader_loop(self):
         while True:
             await asyncio.sleep(self.sync_interval)
-            await self._sync_clock()
+            try:
+                await self._sync_clock()
+            except Exception as exc:
+                logging.exception(f"Unexpected error in clock sync loop: {exc}")
 
     async def check_peers(self):
         async def check(peer_id, address):

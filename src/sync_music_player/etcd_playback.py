@@ -84,6 +84,8 @@ class EtcdPlayback:
                     watch.cancel()
             except grpc.aio.AioRpcError as exc:
                 logging.warning(f"etcd playback connection failed: {exc.details()}")
+            except Exception as exc:
+                logging.exception(f"Unexpected error in etcd playback loop: {exc}")
             self._endpoint_index = (self._endpoint_index + 1) % len(self._channels)
             await asyncio.sleep(1)
 
