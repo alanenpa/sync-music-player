@@ -58,9 +58,6 @@ class AudioPlayer:
 
     async def _play_at(self, track_path, deadline):
         try:
-            if self._mixer_initialized:
-                pygame.mixer.music.load(track_path)
-
             remaining = deadline - time.monotonic()
             if remaining > SPIN_S:
                 await asyncio.sleep(remaining - SPIN_S)
@@ -68,6 +65,8 @@ class AudioPlayer:
             while time.monotonic() < deadline:
                 pass
 
+            if self._mixer_initialized:
+                pygame.mixer.music.load(track_path)
             late_s = max(time.monotonic() - deadline, 0.0)
             if self._mixer_initialized:
                 if late_s > 0.02:
