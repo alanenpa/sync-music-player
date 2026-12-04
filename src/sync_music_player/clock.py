@@ -16,12 +16,27 @@ class ClockSync:
     ):
         self.offset_s = 0.0
         self.last_rtt_s = None
-        self.error_bound_s = None          # offset's estimated worst mistake (~rtt/2)
         self.last_sync_s = None
-        self.synced = is_reference         # leader's own clock is a reference clock
+        self._is_reference = is_reference  # leader's own clock is a reference clock
+        self._sample_time_s = None
         self._samples_per_round = samples_per_round
         self._max_age_s = max_age_s if max_age_s is not None else window_rounds * sync_interval + 10.0
         self._window = deque(maxlen=window_rounds)   # (local_time, rtt, offset)
+
+    @property
+    def synced(self):
+        if self._is_reference:
+            return True
+        if self.last_sync_s is None:
+            return False
+        return (time.monotonic() - self.last_sync_s) <= self._max_age_s
+
+    @property
+    def error_bound_s(self):
+        """Offset's estimated worst error (~rtt/2 plus accumulated clock drift)."""
+        if self.last_rtt_s is None or self._sample_time_s is None:
+            return None
+        return self.last_rtt_s / 2.0 + DRIFT_PPM * max(time.monotonic() - self._sample_time_s, 0.0)
 
     async def sync(self, client, peer_id, peer_addr, sender_id):
         best = None
@@ -32,7 +47,7 @@ class ClockSync:
             except Exception as exc:
                 failures += 1
                 logging.warning(f"Ping failed: {exc}")
-                if failures >= 3:
+                if failures >= (2 if best is None else 3):
                     break
                 continue
             rtt = max((t3 - t0) - (t2 - t1), 0.0)       # time spent online
@@ -58,13 +73,12 @@ class ClockSync:
             return rtt / 2.0 + DRIFT_PPM * (now - t)
         fresh = [s for s in self._window if now - s[0] <= self._max_age_s] or [best]
         sample = min(fresh, key=score)
-        _, rtt, offset = sample
+        sample_time, rtt, offset = sample
 
         self.offset_s = offset
         self.last_rtt_s = rtt
-        self.error_bound_s = score(sample)
+        self._sample_time_s = sample_time
         self.last_sync_s = now
-        self.synced = True
         logging.info(
             f"Clock sync: peer={peer_id} offset_ms={offset*1000:.2f} rtt_ms={rtt*1000:.2f} "
             f"round_best_rtt_ms={best[1]*1000:.2f} window={len(fresh)}"

@@ -69,11 +69,12 @@ async def _handle_status(node):
             print(f"  Clock: waiting for a successful ping to {node.leader_id}")
         else:
             age = time.monotonic() - node.clock.last_sync_s
+            stale = "" if node.clock.synced else " [stale]"
             print(
                 f"  Clock: leader={node.leader_id} offset={node.clock.offset_s * 1000:+.1f} ms "
                 f"RTT={node.clock.last_rtt_s * 1000:.1f} ms "
                 f"estimated error=±{node.clock.error_bound_s * 1000:.1f} ms, "
-                f"last synced {age:.1f}s ago"
+                f"last synced {age:.1f}s ago{stale}"
             )
     for peer_id, health in (await node.check_peers()).items():
         print(f"  - {peer_id}: {health}")
