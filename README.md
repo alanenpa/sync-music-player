@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.svg" alt="Sync Music Player" width="120">
+</p>
+
 # Sync Music Player
 
 Distributed synchronized music player built with Python, `grpcio`, and `pygame`. Players share playback state through etcd's gRPC API and use direct gRPC connections for clock synchronization and peer health checks.
