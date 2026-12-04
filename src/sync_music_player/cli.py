@@ -99,10 +99,10 @@ async def run(node):
                 watch = f"watching via {endpoint}" if endpoint else "connecting"
                 print(f"Node '{node.node_id}' | role={node.role} | etcd {watch} | key={node.etcd_key}")
                 if node.role == "follower":
-                    if node.last_clock_sync is None:
+                    if node.clock.last_sync_s is None:
                         print(f"  Clock: waiting for a successful ping to {node.leader_id}")
                     else:
-                        age = time.monotonic() - node.last_clock_sync
+                        age = time.monotonic() - node.clock.last_sync_s
                         print(
                             f"  Clock: leader={node.leader_id} offset={node.clock.offset_s * 1000:+.1f} ms "
                             f"RTT={node.clock.last_rtt_s * 1000:.1f} ms "

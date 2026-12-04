@@ -8,13 +8,12 @@ import time
 import grpc
 
 from sync_music_player.audio import AudioPlayer
-from sync_music_player.clock import ClockSync, DEFAULT_WINDOW_ROUNDS
+from sync_music_player.clock import ClockSync, DEFAULT_SYNC_INTERVAL
 from sync_music_player.etcd_playback import DEFAULT_KEY, EtcdPlayback
 from sync_music_player.rpc import RpcClient, RpcServer
 
 
 DEFAULT_LEAD_TIME = 5.0
-DEFAULT_SYNC_INTERVAL = 30.0
 
 
 class MusicSyncNode:
@@ -45,11 +44,7 @@ class MusicSyncNode:
             raise ValueError("--audio-latency-ms must be non-negative and finite.")
         self.lead_time = lead_time
         self.sync_interval = sync_interval
-        self.clock = ClockSync(
-            is_reference=(role == "leader"),
-            max_age_s=sync_interval * DEFAULT_WINDOW_ROUNDS + 10.0,
-        )
-        self.last_clock_sync = None
+        self.clock = ClockSync(is_reference=(role == "leader"), sync_interval=sync_interval)
         self.audio = AudioPlayer(no_audio=no_audio, output_latency_s=audio_latency_s)
         self._peer_client = RpcClient()
         self._peer_server = RpcServer(node_id, listen_address, self._playback_ready)
@@ -82,11 +77,9 @@ class MusicSyncNode:
         async with self._clock_sync_lock:
             if only_if_unsynced and self.clock.synced:
                 return
-            result = await self.clock.sync(
+            await self.clock.sync(
                 self._peer_client, self.leader_id, self.peers[self.leader_id], self.node_id,
             )
-            if result is not None:
-                self.last_clock_sync = time.monotonic()
 
     async def _sync_time_to_leader_loop(self):
         while True:
