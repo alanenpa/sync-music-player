@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <linearGradient id="syncGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee" />
+      <stop offset="100%" stop-color="#10b981" />
+    </linearGradient>
+    <filter id="glow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="2.5" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+  </defs>
+  <rect x="12" y="18" width="176" height="164" rx="16" fill="#0d1117" />
+  <path d="M 12 34 A 16 16 0 0 1 28 18 L 172 18 A 16 16 0 0 1 188 34 L 188 48 L 12 48 Z" fill="#161b22" />
+  <line x1="12" y1="48" x2="188" y2="48" stroke="#30363d" stroke-width="2.5" />
+  <rect x="12" y="18" width="176" height="164" rx="16" fill="none" stroke="#30363d" stroke-width="3.5" />
+  <circle cx="32" cy="33" r="4.5" fill="#f43f5e" />
+  <circle cx="48" cy="33" r="4.5" fill="#fbbf24" />
+  <circle cx="64" cy="33" r="4.5" fill="#10b981" />
+  <circle cx="100" cy="115" r="49" fill="none" stroke="#21262d" stroke-width="4" stroke-dasharray="10 7" />
+  <circle cx="100" cy="115" r="49" fill="none" stroke="url(#syncGrad)" stroke-width="4" stroke-dasharray="75 310" stroke-linecap="round" transform="rotate(-45 100 115)" />
+  <polygon points="81,86 81,144 130,115" fill="url(#syncGrad)" fill-opacity="0.14" stroke="url(#syncGrad)" stroke-width="4.5" stroke-linejoin="round" filter="url(#glow)" />
+  <g fill="#0d1117" stroke="url(#syncGrad)" stroke-width="3.5">
+    <circle cx="81" cy="86" r="6.5" />
+    <circle cx="81" cy="144" r="6.5" />
+    <circle cx="130" cy="115" r="6.5" />
+  </g>
+</svg>
