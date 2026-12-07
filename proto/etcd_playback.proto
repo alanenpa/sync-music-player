@@ -5,11 +5,17 @@ package etcdserverpb;
 // https://github.com/etcd-io/etcd/blob/v3.6.0/api/etcdserverpb/rpc.proto
 service KV {
   rpc Range(RangeRequest) returns (RangeResponse);
-  rpc Put(PutRequest) returns (PutResponse);
+  rpc Txn(TxnRequest) returns (TxnResponse);
 }
 
 service Watch {
   rpc Watch(stream WatchRequest) returns (stream WatchResponse);
+}
+
+service Lease {
+  rpc LeaseGrant(LeaseGrantRequest) returns (LeaseGrantResponse);
+  rpc LeaseRevoke(LeaseRevokeRequest) returns (LeaseRevokeResponse);
+  rpc LeaseKeepAlive(stream LeaseKeepAliveRequest) returns (stream LeaseKeepAliveResponse);
 }
 
 message ResponseHeader {
@@ -42,10 +48,64 @@ message RangeResponse {
 message PutRequest {
   bytes key = 1;
   bytes value = 2;
+  int64 lease = 3;
 }
 
-message PutResponse {
+message Compare {
+  enum CompareResult {
+    EQUAL = 0;
+  }
+  enum CompareTarget {
+    VERSION = 0;
+    CREATE = 1;
+    LEASE = 4;
+  }
+  CompareResult result = 1;
+  CompareTarget target = 2;
+  bytes key = 3;
+  oneof target_union {
+    int64 create_revision = 5;
+    int64 lease = 8;
+  }
+}
+
+message RequestOp {
+  oneof request {
+    PutRequest request_put = 2;
+  }
+}
+
+message TxnRequest {
+  repeated Compare compare = 1;
+  repeated RequestOp success = 2;
+}
+
+message TxnResponse {
   ResponseHeader header = 1;
+  bool succeeded = 2;
+}
+
+message LeaseGrantRequest {
+  int64 TTL = 1;
+}
+
+message LeaseGrantResponse {
+  int64 ID = 2;
+  int64 TTL = 3;
+}
+
+message LeaseRevokeRequest {
+  int64 ID = 1;
+}
+
+message LeaseRevokeResponse {}
+
+message LeaseKeepAliveRequest {
+  int64 ID = 1;
+}
+
+message LeaseKeepAliveResponse {
+  int64 TTL = 3;
 }
 
 message WatchCreateRequest {

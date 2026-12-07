@@ -44,43 +44,48 @@ src/sync_music_player/
    ```bash
    etcd
    ```
-2. Start the leader from the project directory:
+2. Start the preferred leader from the project directory:
    ```bash
-   uv run sync-music-player --id node-1 --role leader --listen 127.0.0.1:6000 --peers node-2=127.0.0.1:6001 --etcd-endpoints 127.0.0.1:2379
+   uv run sync-music-player --id node-1 --role leader --listen 127.0.0.1:6000 --peers node-1=127.0.0.1:6000 node-2=127.0.0.1:6001 --etcd-endpoints 127.0.0.1:2379
    ```
 3. Start a follower in another terminal (add `--no-audio` if testing on one machine):
    ```bash
-   uv run sync-music-player --id node-2 --role follower --leader-id node-1 --listen 127.0.0.1:6001 --peers node-1=127.0.0.1:6000 --etcd-endpoints 127.0.0.1:2379
+   uv run sync-music-player --id node-2 --listen 127.0.0.1:6001 --peers node-1=127.0.0.1:6000 node-2=127.0.0.1:6001 --etcd-endpoints 127.0.0.1:2379
    ```
 
-### Distributed
+### Distributed (3-node cluster with automatic failover)
 
-Example across two machines on the same network (`Machine A: 192.168.1.10` and `Machine B: 192.168.1.20`):
+Example across three machines (`192.168.1.10`, `192.168.1.20`, `192.168.1.30`):
 
-1. Find each machine's IP address (e.g. `hostname -I`) 
-    - and allow `2379/tcp` (`etcd`) and the player `--listen` ports (`6000/tcp`, `6001/tcp`) through the firewall.
-2. Start `etcd` on Machine A listening on all interfaces:
-   ```bash
-   etcd --listen-client-urls http://0.0.0.0:2379 --advertise-client-urls http://192.168.1.10:2379
-   ```
-3. Start the leader on Machine A:
-   ```bash
-   uv run sync-music-player --id node-1 --role leader --listen 0.0.0.0:6000 --peers node-2=192.168.1.20:6001 --etcd-endpoints 192.168.1.10:2379
-   ```
-4. Start the follower on Machine B:
-   ```bash
-   uv run sync-music-player --id node-2 --role follower --leader-id node-1 --listen 0.0.0.0:6001 --peers node-1=192.168.1.10:6000 --etcd-endpoints 192.168.1.10:2379
-   ```
+1. Allow `2379/tcp` (etcd clients), `2380/tcp` (etcd peer Raft), and the player `--listen` port (e.g. `6000/tcp`) through each machine's firewall.
+2. Start one `etcd` cluster member on each machine:
+   - Machine A (`192.168.1.10`):
+     ```bash
+     etcd --name etcd-1 --data-dir etcd-1.etcd \
+       --listen-client-urls http://0.0.0.0:2379 --advertise-client-urls http://192.168.1.10:2379 \
+       --listen-peer-urls http://0.0.0.0:2380 --initial-advertise-peer-urls http://192.168.1.10:2380 \
+       --initial-cluster etcd-1=http://192.168.1.10:2380,etcd-2=http://192.168.1.20:2380,etcd-3=http://192.168.1.30:2380 \
+       --initial-cluster-state new
+     ```
+   - Machines B (`192.168.1.20`) and C (`192.168.1.30`): run the same command with `--name etcd-2` / `etcd-3` and the machine's own IP in `--advertise-client-urls` and `--initial-advertise-peer-urls`.
+3. Start the players (each lists all peers and all three etcd endpoints):
+   - Machine A (preferred initial leader):
+     ```bash
+     uv run sync-music-player --id node-1 --role leader --listen 0.0.0.0:6000 --advertise 192.168.1.10:6000 \
+       --peers node-1=192.168.1.10:6000 node-2=192.168.1.20:6000 node-3=192.168.1.30:6000 \
+       --etcd-endpoints 192.168.1.10:2379 192.168.1.20:2379 192.168.1.30:2379
+     ```
+   - Machine B (`node-2`) and Machine C (`node-3`): omit `--role leader` (default `follower`), set `--id` and `--advertise` to that machine's ID and IP, and pass the same `--peers` and `--etcd-endpoints`.
 
-Players without a `--role` flag default to follower. Each follower needs `--leader-id` matching the leader's entry in `--peers`. Followers sample the leader's monotonic clock at startup, every 30 seconds (`--sync-interval`), and on demand if a `play` command arrives before a fresh sync. Use `--lead-time` to change the leader's five-second margin, `--audio-latency-ms` for output device latency, `--no-audio` to disable `pygame.mixer`, and `--etcd-key` to isolate playback groups (default `/sync-player/playback/current`). Multiple addresses after `--etcd-endpoints` should point to members of the same etcd cluster. Clock sync estimates an offset without changing the system clock; etcd and peer connections use plaintext gRPC on a trusted network.
+Nodes elect a single leader via an etcd lease (`--role leader` skips the 1.5 s startup wait so it wins initial election without stealing leadership from an already running cluster). Only the active leader can write lease-fenced playback commands. If the leader exits cleanly, it revokes its lease for fast handover; if a node or its machine crashes, surviving nodes elect a new leader once the 5 s lease TTL expires (as long as etcd quorum remains, e.g. 2 of 3 members) and immediately re-sync follower clocks. Use `--advertise HOST:PORT` whenever `--listen` is a wildcard address (`0.0.0.0:PORT`) unless this node is included in `--peers` (which also supplies `status` health targets; followers discover the active leader's address directly from etcd). Use `--lead-time` to adjust the five-second margin, `--audio-latency-ms` for output device latency, `--no-audio` to disable `pygame.mixer`, and `--etcd-key` to isolate playback groups (default `/sync-player/playback/current`). Clock sync estimates an offset without changing the system clock; etcd and peer connections use plaintext gRPC on a trusted network.
 
 ### Interactive Commands
 
 - `play <track>` — Publish a track from `tracks/` from the leader with a five-second lead time (by filename or name without extension, e.g. `play blinkmoth` or `play verclub.mp3`).
 - `stop` — Stop current or scheduled playback across the group from the leader.
 - `tracks` — List available audio files in `tracks/`.
-- `status` — Show the local role, etcd watch connection, and the follower's clock offset, estimated error, round-trip time, and time since the last sync. Query configured peers for their watch status and response time.
-- `quit` / `exit` — Shut down the node gracefully (also handled on `Ctrl+C` and `SIGTERM`).
+- `status` — Show the local role, active leader, etcd watch connection, and the follower's clock offset, estimated error, round-trip time, and time since the last sync. Query configured peers for their watch status and response time.
+- `quit` / `exit` — Shut down the node gracefully (revoking the leader lease if held; also handled on `Ctrl+C` and `SIGTERM`).
 
 The latest published command takes precedence, and a newly scheduled track lets active playback continue until the new start time. A live update that arrives late can seek ahead in the track. Reconnecting players skip expired start times from their initial read. Monotonic timestamps belong to the leader host's current boot, so clear the previous playback by issuing `stop` if that host reboots before starting a new track. Logs are written to `logs/<node_id>.log`.
 

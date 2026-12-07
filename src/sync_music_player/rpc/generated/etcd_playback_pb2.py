@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x13\x65tcd_playback.proto\x12\x0c\x65tcdserverpb\"\"\n\x0eResponseHeader\x12\x10\n\x08revision\x18\x03 \x01(\x03\"7\n\x10PlaybackKeyValue\x12\x14\n\x0cmod_revision\x18\x03 \x01(\x03\x12\r\n\x05value\x18\x05 \x01(\x0c\"\x88\x01\n\rPlaybackEvent\x12.\n\x04type\x18\x01 \x01(\x0e\x32 .etcdserverpb.PlaybackEvent.Type\x12*\n\x02kv\x18\x02 \x01(\x0b\x32\x1e.etcdserverpb.PlaybackKeyValue\"\x1b\n\x04Type\x12\x07\n\x03PUT\x10\x00\x12\n\n\x06\x44\x45LETE\x10\x01\"\x1b\n\x0cRangeRequest\x12\x0b\n\x03key\x18\x01 \x01(\x0c\"j\n\rRangeResponse\x12,\n\x06header\x18\x01 \x01(\x0b\x32\x1c.etcdserverpb.ResponseHeader\x12+\n\x03kvs\x18\x02 \x03(\x0b\x32\x1e.etcdserverpb.PlaybackKeyValue\"(\n\nPutRequest\x12\x0b\n\x03key\x18\x01 \x01(\x0c\x12\r\n\x05value\x18\x02 \x01(\x0c\";\n\x0bPutResponse\x12,\n\x06header\x18\x01 \x01(\x0b\x32\x1c.etcdserverpb.ResponseHeader\"9\n\x12WatchCreateRequest\x12\x0b\n\x03key\x18\x01 \x01(\x0c\x12\x16\n\x0estart_revision\x18\x03 \x01(\x03\"H\n\x0cWatchRequest\x12\x38\n\x0e\x63reate_request\x18\x01 \x01(\x0b\x32 .etcdserverpb.WatchCreateRequest\"v\n\rWatchResponse\x12\x0f\n\x07\x63reated\x18\x03 \x01(\x08\x12\x10\n\x08\x63\x61nceled\x18\x04 \x01(\x08\x12\x15\n\rcancel_reason\x18\x06 \x01(\t\x12+\n\x06\x65vents\x18\x0b \x03(\x0b\x32\x1b.etcdserverpb.PlaybackEvent2\x82\x01\n\x02KV\x12@\n\x05Range\x12\x1a.etcdserverpb.RangeRequest\x1a\x1b.etcdserverpb.RangeResponse\x12:\n\x03Put\x12\x18.etcdserverpb.PutRequest\x1a\x19.etcdserverpb.PutResponse2M\n\x05Watch\x12\x44\n\x05Watch\x12\x1a.etcdserverpb.WatchRequest\x1a\x1b.etcdserverpb.WatchResponse(\x01\x30\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x13\x65tcd_playback.proto\x12\x0c\x65tcdserverpb\"\"\n\x0eResponseHeader\x12\x10\n\x08revision\x18\x03 \x01(\x03\"7\n\x10PlaybackKeyValue\x12\x14\n\x0cmod_revision\x18\x03 \x01(\x03\x12\r\n\x05value\x18\x05 \x01(\x0c\"\x88\x01\n\rPlaybackEvent\x12.\n\x04type\x18\x01 \x01(\x0e\x32 .etcdserverpb.PlaybackEvent.Type\x12*\n\x02kv\x18\x02 \x01(\x0b\x32\x1e.etcdserverpb.PlaybackKeyValue\"\x1b\n\x04Type\x12\x07\n\x03PUT\x10\x00\x12\n\n\x06\x44\x45LETE\x10\x01\"\x1b\n\x0cRangeRequest\x12\x0b\n\x03key\x18\x01 \x01(\x0c\"j\n\rRangeResponse\x12,\n\x06header\x18\x01 \x01(\x0b\x32\x1c.etcdserverpb.ResponseHeader\x12+\n\x03kvs\x18\x02 \x03(\x0b\x32\x1e.etcdserverpb.PlaybackKeyValue\"7\n\nPutRequest\x12\x0b\n\x03key\x18\x01 \x01(\x0c\x12\r\n\x05value\x18\x02 \x01(\x0c\x12\r\n\x05lease\x18\x03 \x01(\x03\"\x8d\x02\n\x07\x43ompare\x12\x33\n\x06result\x18\x01 \x01(\x0e\x32#.etcdserverpb.Compare.CompareResult\x12\x33\n\x06target\x18\x02 \x01(\x0e\x32#.etcdserverpb.Compare.CompareTarget\x12\x0b\n\x03key\x18\x03 \x01(\x0c\x12\x19\n\x0f\x63reate_revision\x18\x05 \x01(\x03H\x00\x12\x0f\n\x05lease\x18\x08 \x01(\x03H\x00\"\x1a\n\rCompareResult\x12\t\n\x05\x45QUAL\x10\x00\"3\n\rCompareTarget\x12\x0b\n\x07VERSION\x10\x00\x12\n\n\x06\x43REATE\x10\x01\x12\t\n\x05LEASE\x10\x04\x42\x0e\n\x0ctarget_union\"G\n\tRequestOp\x12/\n\x0brequest_put\x18\x02 \x01(\x0b\x32\x18.etcdserverpb.PutRequestH\x00\x42\t\n\x07request\"^\n\nTxnRequest\x12&\n\x07\x63ompare\x18\x01 \x03(\x0b\x32\x15.etcdserverpb.Compare\x12(\n\x07success\x18\x02 \x03(\x0b\x32\x17.etcdserverpb.RequestOp\"N\n\x0bTxnResponse\x12,\n\x06header\x18\x01 \x01(\x0b\x32\x1c.etcdserverpb.ResponseHeader\x12\x11\n\tsucceeded\x18\x02 \x01(\x08\" \n\x11LeaseGrantRequest\x12\x0b\n\x03TTL\x18\x01 \x01(\x03\"-\n\x12LeaseGrantResponse\x12\n\n\x02ID\x18\x02 \x01(\x03\x12\x0b\n\x03TTL\x18\x03 \x01(\x03\" \n\x12LeaseRevokeRequest\x12\n\n\x02ID\x18\x01 \x01(\x03\"\x15\n\x13LeaseRevokeResponse\"#\n\x15LeaseKeepAliveRequest\x12\n\n\x02ID\x18\x01 \x01(\x03\"%\n\x16LeaseKeepAliveResponse\x12\x0b\n\x03TTL\x18\x03 \x01(\x03\"9\n\x12WatchCreateRequest\x12\x0b\n\x03key\x18\x01 \x01(\x0c\x12\x16\n\x0estart_revision\x18\x03 \x01(\x03\"H\n\x0cWatchRequest\x12\x38\n\x0e\x63reate_request\x18\x01 \x01(\x0b\x32 .etcdserverpb.WatchCreateRequest\"v\n\rWatchResponse\x12\x0f\n\x07\x63reated\x18\x03 \x01(\x08\x12\x10\n\x08\x63\x61nceled\x18\x04 \x01(\x08\x12\x15\n\rcancel_reason\x18\x06 \x01(\t\x12+\n\x06\x65vents\x18\x0b \x03(\x0b\x32\x1b.etcdserverpb.PlaybackEvent2\x82\x01\n\x02KV\x12@\n\x05Range\x12\x1a.etcdserverpb.RangeRequest\x1a\x1b.etcdserverpb.RangeResponse\x12:\n\x03Txn\x12\x18.etcdserverpb.TxnRequest\x1a\x19.etcdserverpb.TxnResponse2M\n\x05Watch\x12\x44\n\x05Watch\x12\x1a.etcdserverpb.WatchRequest\x1a\x1b.etcdserverpb.WatchResponse(\x01\x30\x01\x32\x8d\x02\n\x05Lease\x12O\n\nLeaseGrant\x12\x1f.etcdserverpb.LeaseGrantRequest\x1a .etcdserverpb.LeaseGrantResponse\x12R\n\x0bLeaseRevoke\x12 .etcdserverpb.LeaseRevokeRequest\x1a!.etcdserverpb.LeaseRevokeResponse\x12_\n\x0eLeaseKeepAlive\x12#.etcdserverpb.LeaseKeepAliveRequest\x1a$.etcdserverpb.LeaseKeepAliveResponse(\x01\x30\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -44,17 +44,41 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_RANGERESPONSE']._serialized_start=298
   _globals['_RANGERESPONSE']._serialized_end=404
   _globals['_PUTREQUEST']._serialized_start=406
-  _globals['_PUTREQUEST']._serialized_end=446
-  _globals['_PUTRESPONSE']._serialized_start=448
-  _globals['_PUTRESPONSE']._serialized_end=507
-  _globals['_WATCHCREATEREQUEST']._serialized_start=509
-  _globals['_WATCHCREATEREQUEST']._serialized_end=566
-  _globals['_WATCHREQUEST']._serialized_start=568
-  _globals['_WATCHREQUEST']._serialized_end=640
-  _globals['_WATCHRESPONSE']._serialized_start=642
-  _globals['_WATCHRESPONSE']._serialized_end=760
-  _globals['_KV']._serialized_start=763
-  _globals['_KV']._serialized_end=893
-  _globals['_WATCH']._serialized_start=895
-  _globals['_WATCH']._serialized_end=972
+  _globals['_PUTREQUEST']._serialized_end=461
+  _globals['_COMPARE']._serialized_start=464
+  _globals['_COMPARE']._serialized_end=733
+  _globals['_COMPARE_COMPARERESULT']._serialized_start=638
+  _globals['_COMPARE_COMPARERESULT']._serialized_end=664
+  _globals['_COMPARE_COMPARETARGET']._serialized_start=666
+  _globals['_COMPARE_COMPARETARGET']._serialized_end=717
+  _globals['_REQUESTOP']._serialized_start=735
+  _globals['_REQUESTOP']._serialized_end=806
+  _globals['_TXNREQUEST']._serialized_start=808
+  _globals['_TXNREQUEST']._serialized_end=902
+  _globals['_TXNRESPONSE']._serialized_start=904
+  _globals['_TXNRESPONSE']._serialized_end=982
+  _globals['_LEASEGRANTREQUEST']._serialized_start=984
+  _globals['_LEASEGRANTREQUEST']._serialized_end=1016
+  _globals['_LEASEGRANTRESPONSE']._serialized_start=1018
+  _globals['_LEASEGRANTRESPONSE']._serialized_end=1063
+  _globals['_LEASEREVOKEREQUEST']._serialized_start=1065
+  _globals['_LEASEREVOKEREQUEST']._serialized_end=1097
+  _globals['_LEASEREVOKERESPONSE']._serialized_start=1099
+  _globals['_LEASEREVOKERESPONSE']._serialized_end=1120
+  _globals['_LEASEKEEPALIVEREQUEST']._serialized_start=1122
+  _globals['_LEASEKEEPALIVEREQUEST']._serialized_end=1157
+  _globals['_LEASEKEEPALIVERESPONSE']._serialized_start=1159
+  _globals['_LEASEKEEPALIVERESPONSE']._serialized_end=1196
+  _globals['_WATCHCREATEREQUEST']._serialized_start=1198
+  _globals['_WATCHCREATEREQUEST']._serialized_end=1255
+  _globals['_WATCHREQUEST']._serialized_start=1257
+  _globals['_WATCHREQUEST']._serialized_end=1329
+  _globals['_WATCHRESPONSE']._serialized_start=1331
+  _globals['_WATCHRESPONSE']._serialized_end=1449
+  _globals['_KV']._serialized_start=1452
+  _globals['_KV']._serialized_end=1582
+  _globals['_WATCH']._serialized_start=1584
+  _globals['_WATCH']._serialized_end=1661
+  _globals['_LEASE']._serialized_start=1664
+  _globals['_LEASE']._serialized_end=1933
 # @@protoc_insertion_point(module_scope)

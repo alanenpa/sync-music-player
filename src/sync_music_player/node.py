@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import suppress
 import json
 import logging
 import math
@@ -6,77 +7,66 @@ import time
 
 import grpc
 
-from sync_music_player.audio import AudioPlayer, resolve_track, validate_track_name
+from sync_music_player.audio import AudioPlayer, resolve_track, validate_name, validate_track_name
 from sync_music_player.clock import ClockSync, DEFAULT_SYNC_INTERVAL
 from sync_music_player.etcd_playback import DEFAULT_KEY, EtcdPlayback
 from sync_music_player.rpc import RpcClient, RpcServer
 
-
 DEFAULT_LEAD_TIME = 5.0
+
+
+def _check_finite(value, flag, *, allow_zero=False):
+    if not math.isfinite(value) or (value < 0 if allow_zero else value <= 0):
+        raise ValueError(f"{flag} must be {'non-negative' if allow_zero else 'positive'} and finite.")
+    return value
 
 
 def _parse_playback_command(value):
     """Parse and validate a raw etcd playback payload into a normalized tuple."""
     if value is None:
         return ("stop",)
-
     command = json.loads(value)
     action = command["action"]
     if action == "stop":
         return ("stop",)
     if action != "play":
         raise ValueError(f"Unknown playback action: {action!r}")
-
-    track_name = validate_track_name(command["track_path"])
     start_at = command["start_at_leader_monotonic"]
     if type(start_at) not in (int, float) or not math.isfinite(start_at):
         raise ValueError("Invalid start time")
-    return ("play", track_name, start_at)
+    return ("play", validate_track_name(command["track_path"]), start_at, command.get("leader_id"))
 
 
 class MusicSyncNode:
     def __init__(
         self, node_id, listen_address, peers, *, etcd_endpoints, role="follower",
-        leader_id=None, no_audio=False, lead_time=DEFAULT_LEAD_TIME, etcd_key=DEFAULT_KEY,
+        advertise_address=None, no_audio=False, lead_time=DEFAULT_LEAD_TIME, etcd_key=DEFAULT_KEY,
         sync_interval=DEFAULT_SYNC_INTERVAL, audio_latency_s=0.0,
     ):
-        if not isinstance(node_id, str):
-            raise ValueError("--id must be a non-blank name without path separators.")
-        clean_id = node_id.strip()
-        if not clean_id or "\0" in clean_id or "/" in clean_id or "\\" in clean_id or clean_id in (".", ".."):
-            raise ValueError("--id must be a non-blank name without path separators.")
-        self.node_id = clean_id
+        self.node_id = validate_name(node_id, "--id must be a non-blank name without path separators.")
         if role not in ("leader", "follower"):
             raise ValueError(f"Invalid role: {role!r}")
-        self.role = role
-        self.peers = dict(peers)
-        if role == "follower" and (leader_id == self.node_id or leader_id not in self.peers):
-            raise ValueError("A follower needs --leader-id matching another node in --peers.")
-        if role == "leader" and leader_id is not None:
-            raise ValueError("--leader-id only applies to followers.")
-        self.leader_id = leader_id
+        self.prefer_leader, self.role, self.leader_id, self._leader_address = role == "leader", "follower", None, None
+        raw_peers = dict(peers)
+        wildcard = listen_address.startswith(("0.0.0.0:", "[::]:", ":::"))
+        self.advertise_address = advertise_address or raw_peers.get(self.node_id) or (None if wildcard else listen_address)
+        if not self.advertise_address:
+            raise ValueError("--advertise HOST:PORT is required when --listen uses a wildcard address.")
+        self.peers = {pid: addr for pid, addr in raw_peers.items() if pid != self.node_id}
         self.etcd_endpoints = tuple(etcd_endpoints)
         if not self.etcd_endpoints:
             raise ValueError("At least one etcd endpoint is required")
         if not isinstance(etcd_key, str) or not etcd_key.strip():
             raise ValueError("--etcd-key must not be blank.")
         self.etcd_key = etcd_key
-        if not math.isfinite(lead_time) or lead_time <= 0:
-            raise ValueError("--lead-time must be positive and finite.")
-        if not math.isfinite(sync_interval) or sync_interval <= 0:
-            raise ValueError("--sync-interval must be positive and finite.")
-        if not math.isfinite(audio_latency_s) or audio_latency_s < 0:
-            raise ValueError("--audio-latency-ms must be non-negative and finite.")
-        self.lead_time = lead_time
-        self.sync_interval = sync_interval
-        self.clock = ClockSync(is_reference=(role == "leader"), sync_interval=sync_interval)
-        self.audio = AudioPlayer(no_audio=no_audio, output_latency_s=audio_latency_s)
+        self.lead_time = _check_finite(lead_time, "--lead-time")
+        self.sync_interval = _check_finite(sync_interval, "--sync-interval")
+        self.clock = ClockSync(is_reference=False, sync_interval=self.sync_interval)
+        self.audio = AudioPlayer(no_audio=no_audio, output_latency_s=_check_finite(audio_latency_s, "--audio-latency-ms", allow_zero=True))
         self._peer_client = RpcClient()
         self._peer_server = RpcServer(self.node_id, listen_address, lambda: self.watching_endpoint is not None)
-        self._etcd = None
-        self._watch_task = None
-        self._clock_task = None
-        self._clock_sync_lock = asyncio.Lock()
+        self._etcd = self._watch_task = self._election_task = self._clock_task = None
+        self._clock_sync_lock, self._leader_event = asyncio.Lock(), asyncio.Event()
 
     @property
     def watching_endpoint(self):
@@ -84,32 +74,62 @@ class MusicSyncNode:
 
     async def start(self):
         logging.info(
-            f"Starting node: id={self.node_id} role={self.role} "
-            f"etcd={self.etcd_endpoints} key={self.etcd_key}"
+            f"Starting node: id={self.node_id} prefer_leader={self.prefer_leader} "
+            f"advertise={self.advertise_address} etcd={self.etcd_endpoints} key={self.etcd_key}"
         )
         self.audio.setup_audio()
         await self._peer_server.start()
         self._etcd = EtcdPlayback(self.etcd_endpoints, self.etcd_key)
-        if self.role == "follower":
-            await self._sync_clock()
-            self._clock_task = asyncio.create_task(self._sync_time_to_leader_loop())
+        ready = asyncio.Event()
+
+        async def handle_leader_change(leader_id, leader_address, is_leader):
+            await self._on_leader_change(leader_id, leader_address, is_leader)
+            if leader_id is not None:
+                ready.set()
+
+        self._election_task = asyncio.create_task(self._etcd.run_election(
+            self.node_id, address=self.advertise_address, prefer_leader=self.prefer_leader,
+            on_leader_change=handle_leader_change,
+        ))
+        with suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(ready.wait(), timeout=2.5)
         self._watch_task = asyncio.create_task(self._etcd.follow(self.apply_playback))
 
+    async def _on_leader_change(self, leader_id, leader_address, is_leader):
+        new_role = "leader" if is_leader else "follower"
+        if new_role == self.role and leader_id == self.leader_id and leader_address == self._leader_address:
+            return
+        self.role, self.leader_id, self._leader_address = new_role, leader_id, leader_address
+        logging.info(f"Leader update: role={self.role} leader={self.leader_id} address={self._leader_address}")
+        if self._clock_task is not None:
+            self._clock_task.cancel()
+            await asyncio.gather(self._clock_task, return_exceptions=True)
+            self._clock_task = None
+        self.clock.reset(is_reference=is_leader)
+        if not is_leader and (leader_address or leader_id in self.peers):
+            self._clock_task = asyncio.create_task(self._sync_time_to_leader_loop())
+        self._leader_event.set()
+        self._leader_event.clear()
+
     async def _sync_clock(self, *, only_if_unsynced=False):
+        leader_id = self.leader_id
+        leader_addr = self._leader_address or self.peers.get(leader_id)
+        if self.role == "leader" or leader_id is None or not leader_addr:
+            return
         async with self._clock_sync_lock:
+            if self.leader_id != leader_id or self.role == "leader":
+                return
             if only_if_unsynced and self.clock.synced:
                 return
-            await self.clock.sync(
-                self._peer_client, self.leader_id, self.peers[self.leader_id], self.node_id,
-            )
+            await self.clock.sync(self._peer_client, leader_id, leader_addr, self.node_id)
 
     async def _sync_time_to_leader_loop(self):
         while True:
-            await asyncio.sleep(self.sync_interval)
             try:
                 await self._sync_clock()
             except Exception as exc:
                 logging.exception(f"Unexpected error in clock sync loop: {exc}")
+            await asyncio.sleep(self.sync_interval)
 
     async def check_peers(self):
         async def check(peer_id, address):
@@ -119,28 +139,28 @@ class MusicSyncNode:
                 return peer_id, f"unreachable ({exc.code().name})"
             if response.node_id != peer_id:
                 return peer_id, f"unexpected node ID {response.node_id!r} at {address}"
-            state = "watching etcd" if response.healthy else "connecting to etcd"
-            return peer_id, f"reachable, {state} ({rtt_ms:.1f} ms)"
+            return peer_id, f"reachable, {'watching etcd' if response.healthy else 'connecting to etcd'} ({rtt_ms:.1f} ms)"
 
-        results = await asyncio.gather(*(check(peer_id, address) for peer_id, address in self.peers.items()))
-        return dict(results)
+        return dict(await asyncio.gather(*(check(pid, addr) for pid, addr in self.peers.items())))
 
-    def _require_leader(self):
+    async def _publish(self, command):
         if self.role != "leader":
             raise PermissionError("Only the leader can publish playback commands.")
+        return await self._etcd.publish(command)
 
     async def publish_play(self, track_name):
-        self._require_leader()
+        if self.role != "leader":
+            raise PermissionError("Only the leader can publish playback commands.")
         resolved = resolve_track(track_name, self.audio.tracks_dir)
-        return await self._etcd.publish({
+        return await self._publish({
             "action": "play",
+            "leader_id": self.node_id,
             "track_path": resolved.name,
             "start_at_leader_monotonic": self.clock.leader_now() + self.lead_time,
         })
 
     async def publish_stop(self):
-        self._require_leader()
-        return await self._etcd.publish({"action": "stop"})
+        return await self._publish({"action": "stop"})
 
     async def apply_playback(self, value, *, from_snapshot=False):
         try:
@@ -148,12 +168,20 @@ class MusicSyncNode:
         except (ValueError, KeyError, TypeError, OverflowError) as exc:
             logging.warning(f"Ignoring invalid etcd playback state: {exc}")
             return
-
         if parsed[0] == "stop":
             await self.audio.stop_playback()
             return
 
-        _, track_name, start_at = parsed
+        _, track_name, start_at, cmd_leader_id = parsed
+        if cmd_leader_id is not None and cmd_leader_id != self.leader_id:
+            if not from_snapshot:
+                deadline = time.monotonic() + 0.5
+                while self.leader_id != cmd_leader_id and (remaining := deadline - time.monotonic()) > 0:
+                    with suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(self._leader_event.wait(), timeout=remaining)
+            if cmd_leader_id != self.leader_id:
+                logging.info(f"Skipping playback from non-current leader {cmd_leader_id} (current={self.leader_id})")
+                return
 
         if not self.clock.synced:
             await self._sync_clock(only_if_unsynced=True)
@@ -170,7 +198,9 @@ class MusicSyncNode:
             logging.warning(f"Could not schedule etcd playback: {exc}")
 
     async def shutdown(self):
-        tasks = [task for task in (self._watch_task, self._clock_task) if task is not None]
+        if self._etcd is not None:
+            await self._etcd.resign()
+        tasks = [task for task in (self._watch_task, self._election_task, self._clock_task) if task is not None]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

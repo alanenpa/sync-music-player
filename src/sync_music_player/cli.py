@@ -1,6 +1,6 @@
 from argparse import ArgumentParser
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import logging
 from pathlib import Path
 import signal
@@ -18,9 +18,9 @@ MAX_TRACK_SUGGESTIONS = 5
 def parse_peers(specs):
     peers = {}
     for spec in specs:
-        raw_id, raw_addr = spec.split("=", 1) if "=" in spec else (spec, spec)
-        peer_id = raw_id.strip()
-        peer_addr = raw_addr.strip()
+        if "=" not in spec:
+            raise ValueError(f"Invalid peer '{spec}': expected 'node_id=host:port'.")
+        peer_id, peer_addr = (part.strip() for part in spec.split("=", 1))
         if not peer_id or not peer_addr:
             raise ValueError(f"Invalid peer '{spec}': expected 'node_id=host:port'.")
         if peer_id in peers:
@@ -31,8 +31,7 @@ def parse_peers(specs):
 
 def _start_input_reader(loop, prompt):
     """Read stdin lines in a daemon thread so blocking input() cannot stall shutdown."""
-    queue = asyncio.Queue()
-    request_next = threading.Event()
+    queue, request_next = asyncio.Queue(), threading.Event()
 
     def reader():
         while True:
@@ -54,29 +53,21 @@ def _start_input_reader(loop, prompt):
 
 
 async def _wait_or_stop(awaitable, stop_event):
-    """Await an operation until it finishes or stop_event is set."""
-    task = asyncio.create_task(awaitable)
-    stop_task = asyncio.create_task(stop_event.wait())
+    task, stop_task = asyncio.create_task(awaitable), asyncio.create_task(stop_event.wait())
     done, pending = await asyncio.wait((task, stop_task), return_when=asyncio.FIRST_COMPLETED)
     for pending_task in pending:
         pending_task.cancel()
     await asyncio.gather(*pending, return_exceptions=True)
-    if task in done:
-        return True, task.result()
-    return False, None
+    return (True, task.result()) if task in done else (False, None)
 
 
 @contextmanager
 def _shutdown_signals(loop):
-    """Register SIGINT/SIGTERM handlers that set an asyncio.Event and clean them up on exit."""
-    stop_event = asyncio.Event()
-    registered = []
+    stop_event, registered = asyncio.Event(), []
     for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
+        with suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop_event.set)
             registered.append(sig)
-        except NotImplementedError:
-            pass
     try:
         yield stop_event
     finally:
@@ -84,13 +75,25 @@ def _shutdown_signals(loop):
             loop.remove_signal_handler(sig)
 
 
+def _print_tracks(tracks_dir, limit=None):
+    tracks = list_tracks(tracks_dir)
+    if not tracks:
+        if limit is None:
+            print(f"No tracks found in '{tracks_dir}'.")
+        return
+    shown = tracks[:limit] if limit else tracks
+    print(f"Available tracks (first {len(shown)} of {len(tracks)}):" if limit and len(tracks) > limit else "Available tracks:")
+    for name in shown:
+        print(f"  - {name}")
+
+
 async def _handle_status(node):
-    """Print local node, etcd watch, follower clock sync, and peer health status."""
-    endpoint = node.watching_endpoint
-    watch = f"watching via {endpoint}" if endpoint else "connecting"
-    print(f"Node '{node.node_id}' | role={node.role} | etcd {watch} | key={node.etcd_key}")
+    watch = f"watching via {node.watching_endpoint}" if node.watching_endpoint else "connecting"
+    print(f"Node '{node.node_id}' | role={node.role} | leader={node.leader_id or 'none'} | etcd {watch} | key={node.etcd_key}")
     if node.role == "follower":
-        if node.clock.last_sync_s is None:
+        if node.leader_id is None:
+            print("  Clock: waiting for leader election")
+        elif node.clock.last_sync_s is None:
             print(f"  Clock: waiting for a successful ping to {node.leader_id}")
         else:
             age = time.monotonic() - node.clock.last_sync_s
@@ -98,52 +101,20 @@ async def _handle_status(node):
             print(
                 f"  Clock: leader={node.leader_id} offset={node.clock.offset_s * 1000:+.1f} ms "
                 f"RTT={node.clock.last_rtt_s * 1000:.1f} ms "
-                f"estimated error=±{node.clock.error_bound_s * 1000:.1f} ms, "
-                f"last synced {age:.1f}s ago{stale}"
+                f"estimated error=±{node.clock.error_bound_s * 1000:.1f} ms, last synced {age:.1f}s ago{stale}"
             )
     for peer_id, health in (await node.check_peers()).items():
         print(f"  - {peer_id}: {health}")
 
 
 async def _handle_play(node, track_name):
-    """Publish a play command to etcd and print the result."""
     try:
-        revision = await node.publish_play(track_name)
-        print(f"Play published to etcd at revision {revision}.")
+        print(f"Play published to etcd at revision {await node.publish_play(track_name)}.")
     except FileNotFoundError as exc:
         print(f"Play failed: {exc}")
-        tracks = list_tracks(node.audio.tracks_dir)
-        if tracks:
-            shown = tracks[:MAX_TRACK_SUGGESTIONS]
-            header = (
-                f"Available tracks (first {len(shown)} of {len(tracks)}):"
-                if len(tracks) > MAX_TRACK_SUGGESTIONS else "Available tracks:"
-            )
-            print(header)
-            for name in shown:
-                print(f"  - {name}")
+        _print_tracks(node.audio.tracks_dir, MAX_TRACK_SUGGESTIONS)
     except Exception as exc:
         print(f"Play failed: {exc}")
-
-
-async def _handle_tracks(node):
-    """Print available audio files in the configured tracks directory."""
-    tracks = list_tracks(node.audio.tracks_dir)
-    if not tracks:
-        print(f"No tracks found in '{node.audio.tracks_dir}'.")
-        return
-    print("Available tracks:")
-    for name in tracks:
-        print(f"  - {name}")
-
-
-async def _handle_stop(node):
-    """Publish a stop command to etcd and print the result."""
-    try:
-        revision = await node.publish_stop()
-        print(f"Stop published to etcd at revision {revision}.")
-    except Exception as exc:
-        print(f"Stop failed: {exc}")
 
 
 async def run(node):
@@ -166,23 +137,23 @@ async def run(node):
                 if line is None:
                     await stop_event.wait()  # In case of ctrl + D or uninteractive terminal, wait for a signal to exit gracefully
                     break
-
                 parts = line.strip().split(maxsplit=1)
                 if not parts:
                     continue
-                parts[0] = parts[0].lower()
-
-                match parts:
+                match [parts[0].lower(), *parts[1:]]:
                     case ["quit" | "exit"]:
                         break
                     case ["status"]:
                         await _handle_status(node)
                     case ["tracks"]:
-                        await _handle_tracks(node)
+                        _print_tracks(node.audio.tracks_dir)
                     case ["play", track_name]:
                         await _handle_play(node, track_name)
                     case ["stop"]:
-                        await _handle_stop(node)
+                        try:
+                            print(f"Stop published to etcd at revision {await node.publish_stop()}.")
+                        except Exception as exc:
+                            print(f"Stop failed: {exc}")
                     case _:
                         print(commands)
         finally:
@@ -190,34 +161,32 @@ async def run(node):
 
 
 def _build_parser():
-    """Build and return the CLI argument parser."""
     parser = ArgumentParser(prog="sync-music-player", description="Synchronized music player using etcd over gRPC.")
     parser.add_argument("--id", required=True, help="Unique node ID (e.g., node-1).")
     parser.add_argument("--role", choices=["leader", "follower"], default="follower",
-                        help="Manually assigned playback role (default: follower).")
-    parser.add_argument("--leader-id", help="Leader's node ID from --peers (required for followers).")
+                        help="Initial leadership preference (default: follower).")
+    parser.add_argument("--advertise", help="Address advertised to peers (default: self in --peers or --listen).")
     parser.add_argument("--listen", required=True, help="Listen address for direct clock sync and peer health checks.")
     parser.add_argument("--peers", nargs="*", default=[], help="Direct peers in 'id=host:port' form.")
     parser.add_argument("--etcd-endpoints", required=True, nargs="+", metavar="HOST:PORT", help="etcd v3 client endpoints.")
     parser.add_argument("--etcd-key", default=DEFAULT_KEY, help="Shared etcd key for this playback group.")
     parser.add_argument("--no-audio", action="store_true", help="Disable pygame audio initialization.")
     parser.add_argument("--audio-latency-ms", type=float, default=0.0, help="Local audio output latency in milliseconds.")
-    parser.add_argument("--lead-time", type=float, default=DEFAULT_LEAD_TIME, help="Seconds before playback starts (default: 5).")
+    parser.add_argument("--lead-time", type=float, default=DEFAULT_LEAD_TIME,
+                        help=f"Seconds before playback starts (default: {DEFAULT_LEAD_TIME:g}).")
     parser.add_argument("--sync-interval", type=float, default=DEFAULT_SYNC_INTERVAL,
-                        help="Seconds between clock sync rounds (default: 30).")
+                        help=f"Seconds between clock sync rounds (default: {DEFAULT_SYNC_INTERVAL:g}).")
     return parser
 
 
 def main():
     parser = _build_parser()
     args = parser.parse_args()
-
     try:
-        peers = parse_peers(args.peers)
         node = MusicSyncNode(
-            args.id, args.listen, peers, etcd_endpoints=args.etcd_endpoints, role=args.role,
-            leader_id=args.leader_id, no_audio=args.no_audio, etcd_key=args.etcd_key,
-            lead_time=args.lead_time, sync_interval=args.sync_interval,
+            args.id, args.listen, parse_peers(args.peers), etcd_endpoints=args.etcd_endpoints,
+            role=args.role, advertise_address=args.advertise, no_audio=args.no_audio,
+            etcd_key=args.etcd_key, lead_time=args.lead_time, sync_interval=args.sync_interval,
             audio_latency_s=args.audio_latency_ms / 1000,
         )
     except ValueError as exc:
@@ -227,7 +196,6 @@ def main():
     log_path = Path("logs") / f"{node.node_id}.log"
     logging.basicConfig(filename=log_path, level=logging.INFO, format="%(levelname)s: %(message)s")
     print(f"Logging to {log_path}")
-
     try:
         asyncio.run(run(node))
     except KeyboardInterrupt:

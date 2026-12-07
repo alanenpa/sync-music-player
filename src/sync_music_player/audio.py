@@ -9,14 +9,16 @@ import pygame
 DEFAULT_TRACKS_DIR = Path("tracks")
 
 
-def validate_track_name(track_name):
-    """Validate and normalize a bare track name without directory traversal."""
-    if not isinstance(track_name, str):
-        raise ValueError(f"Invalid track name: '{track_name}'")
-    name = track_name.strip()
+def validate_name(value, error_msg):
+    """Validate and normalize a bare name without path separators."""
+    name = value.strip() if isinstance(value, str) else ""
     if not name or "\0" in name or "/" in name or "\\" in name or name in (".", ".."):
-        raise ValueError(f"Invalid track name: '{track_name}'")
+        raise ValueError(error_msg)
     return name
+
+
+def validate_track_name(track_name):
+    return validate_name(track_name, f"Invalid track name: '{track_name}'")
 
 
 def resolve_track(track_name, tracks_dir=DEFAULT_TRACKS_DIR):
@@ -105,16 +107,10 @@ class AudioPlayer:
             remaining = deadline - time.monotonic()
             if remaining > 0:
                 await asyncio.sleep(remaining)
-
+            late_s = max(time.monotonic() - deadline, 0.0)
             if self._mixer_initialized:
                 pygame.mixer.music.load(io.BytesIO(data), track_path.name)
-                late_s = max(time.monotonic() - deadline, 0.0)
-                if late_s > 0.02:
-                    pygame.mixer.music.play(start=late_s)
-                else:
-                    pygame.mixer.music.play()
-            else:
-                late_s = max(time.monotonic() - deadline, 0.0)
+                pygame.mixer.music.play(start=late_s) if late_s > 0.02 else pygame.mixer.music.play()
             logging.info(f"Playback started: track={track_path} late_ms={late_s*1000:.1f}")
         except asyncio.CancelledError:
             logging.info(f"Scheduled playback cancelled: track={track_path}")

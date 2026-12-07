@@ -28,7 +28,8 @@ class RpcServer(node_pb2_grpc.NodeServiceServicer):
     async def start(self):
         server = grpc.aio.server(options=(("grpc.so_reuseport", 0),))
         node_pb2_grpc.add_NodeServiceServicer_to_server(self, server)
-        server.add_insecure_port(self.listen_address)
+        if not server.add_insecure_port(self.listen_address):
+            raise OSError(f"Failed to bind peer server to {self.listen_address}")
         await server.start()
         self._server = server
         logging.info(f"Peer gRPC server listening on {self.listen_address}")
