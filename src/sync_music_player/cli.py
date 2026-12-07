@@ -194,7 +194,7 @@ def main():
 
     Path("logs").mkdir(exist_ok=True)
     log_path = Path("logs") / f"{node.node_id}.log"
-    logging.basicConfig(filename=log_path, level=logging.INFO, format="%(levelname)s: %(message)s")
+    logging.basicConfig(filename=log_path, level=logging.INFO, format="%(asctime)s %(levelname)s: %(message)s")
     print(f"Logging to {log_path}")
     try:
         asyncio.run(run(node))
