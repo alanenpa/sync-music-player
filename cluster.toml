@@ -1,0 +1,4 @@
+# Copy this file to every host. For a LAN cluster, point it at the seed's LAN address.
+seed_id = "node-1"
+seed_endpoint = "127.0.0.1:2379"
+cluster_token = "sync-music-local"

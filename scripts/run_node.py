@@ -1,47 +1,115 @@
-"""Start one etcd member and its music player from a shared cluster inventory."""
+"""Start a player and its etcd voter using a shared seed configuration."""
 
 import argparse
+import json
 from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
+import time
 import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
+STARTUP_TIMEOUT = 60
 
 
-def read_cluster(path):
-    with path.open("rb") as file:
-        config = tomllib.load(file)
-    token = config["cluster_token"]
-    if not isinstance(token, str) or not token.strip():
-        raise ValueError("cluster_token must be a non-empty string.")
-    nodes = {}
-    addresses = set()
-    for spec in config["nodes"]:
-        node_id = spec["id"]
-        host = spec["host"]
-        if not isinstance(node_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", node_id) or node_id in nodes:
-            raise ValueError(f"Invalid or duplicate node ID: {node_id!r}")
-        if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
-            raise ValueError(f"Use an IPv4 address or host name for {node_id}.")
-        node = {}
-        for kind in ("client", "peer", "player"):
-            port = spec.get(f"{kind}_port", {"client": 2379, "peer": 2380, "player": 6000}[kind])
-            if type(port) is not int or not 1 <= port <= 65535:
-                raise ValueError(f"Invalid {kind} port for {node_id}.")
-            address = f"{host}:{port}"
-            if address in addresses:
-                raise ValueError(f"Address {address} is used more than once.")
-            addresses.add(address)
-            node[kind] = address
-        nodes[node_id] = node
-    if len(nodes) < 3:
-        raise ValueError("Configure at least three voting members to tolerate a host failure.")
-    return token, nodes
+def parse_address(value):
+    host, _, port = value.rpartition(":")
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", host) or not port.isdecimal() or not 1 <= int(port) <= 65535:
+        raise ValueError(f"Expected an IPv4 address or host name and port, got {value!r}.")
+    return host, int(port)
+
+
+def routed_address(endpoint):
+    host, port = parse_address(endpoint)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.connect((host, port))
+        return sock.getsockname()[0]
+
+
+def check_local_ports(addresses):
+    for address in addresses:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                listener.bind(parse_address(address))
+                listener.listen(1)
+            except OSError as exc:
+                raise RuntimeError(f"Cannot listen on {address}: {exc.strerror}. Check for an older launcher.") from exc
+
+
+class MembershipError(RuntimeError):
+    pass
+
+
+class EtcdControl:
+    def __init__(self, executable):
+        self.executable = executable
+
+    def call(self, endpoint, *command):
+        result = subprocess.run(
+            [self.executable, f"--endpoints={endpoint}", "--dial-timeout=2s",
+             "--command-timeout=3s", "--write-out=json", *command],
+            capture_output=True, text=True, timeout=5,
+        )
+        if result.returncode:
+            lines = result.stderr.strip().splitlines()
+            raise MembershipError(lines[-1] if lines else "etcdctl failed")
+        return json.loads(result.stdout)
+
+    def wait_for(self, endpoint, operation, *, process=None):
+        deadline = time.monotonic() + STARTUP_TIMEOUT
+        last_error = None
+        while time.monotonic() < deadline:
+            if process is not None and process.poll() is not None:
+                raise RuntimeError(f"Local etcd exited with status {process.returncode}; see its log.")
+            try:
+                result = operation()
+                if result is not None:
+                    if process is not None and process.poll() is not None:
+                        raise RuntimeError(f"Local etcd exited with status {process.returncode}; see its log.")
+                    return result
+            except (MembershipError, subprocess.TimeoutExpired) as exc:
+                last_error = exc
+            time.sleep(1)
+        detail = f" ({last_error})" if last_error else ""
+        raise RuntimeError(f"etcd membership operation timed out via {endpoint}{detail}.")
+
+    def join(self, endpoint, node_id, peer_url):
+        def find_or_add():
+            snapshot = self.call(endpoint, "member", "list")
+            members = snapshot["members"]
+            for member in members:
+                if peer_url in member["peerURLs"]:
+                    if (member.get("name") or node_id) != node_id:
+                        raise RuntimeError(f"{peer_url} already belongs to {member['name']!r}.")
+                    if not member.get("isLearner"):
+                        raise RuntimeError("This address already belongs to a voter. Restart it with its saved data.")
+                    return snapshot["header"]["cluster_id"], member["ID"], members
+                if member.get("name") == node_id:
+                    raise RuntimeError(f"{node_id!r} already has a different etcd peer address.")
+            if any(member.get("isLearner") for member in members):
+                return None
+            print(f"Registering {node_id} as a learner via {endpoint}...", flush=True)
+            # If add times out, the next iteration checks membership before trying again.
+            response = self.call(endpoint, "member", "add", node_id, "--learner", f"--peer-urls={peer_url}")
+            return response["header"]["cluster_id"], response["member"]["ID"], response["members"]
+
+        return self.wait_for(endpoint, find_or_add)
+
+    def promote_local(self, endpoint, peer_url):
+        members = self.call(endpoint, "member", "list")["members"]
+        local = next((member for member in members if peer_url in member["peerURLs"]), None)
+        if local is None:
+            raise RuntimeError(f"The local etcd peer {peer_url} is missing from the cluster.")
+        if not local.get("isLearner"):
+            return members
+        self.call(endpoint, "member", "promote", f"{local['ID']:x}")
+        return self.call(endpoint, "member", "list")["members"]
 
 
 def stop_process(process):
@@ -56,36 +124,59 @@ def stop_process(process):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--id", required=True, help="Local node ID from the inventory.")
+    parser.add_argument("--config", type=Path, default=ROOT / "cluster.toml")
+    parser.add_argument("--id", required=True, help="Unique node ID. The configured seed ID creates the cluster.")
+    parser.add_argument("--join", help="Override the existing etcd endpoint used to join.")
+    parser.add_argument("--host", help="Override the local advertised IPv4 address or host name.")
+    parser.add_argument("--client-port", type=int, help="Defaults to the seed's configured port or 2379.")
+    parser.add_argument("--peer-port", type=int, default=2380)
+    parser.add_argument("--player-port", type=int, default=6000)
     parser.add_argument("--data-root", type=Path, default=ROOT / ".etcd-data")
     parser.add_argument("--no-audio", action="store_true")
     args = parser.parse_args()
     try:
-        token, nodes = read_cluster(args.config)
-        local = nodes[args.id]
-    except (OSError, KeyError, TypeError, ValueError) as exc:
-        parser.error(f"Invalid cluster inventory: {exc}")
-    etcd = shutil.which("etcd")
-    if etcd is None:
-        parser.error("Install etcd and make it available on PATH.")
-    client, peer = f"http://{local['client']}", f"http://{local['peer']}"
-    cluster = ",".join(f"{node_id}=http://{node['peer']}" for node_id, node in nodes.items())
-    peers = {node_id: node for node_id, node in nodes.items() if node_id != args.id}
+        with args.config.open("rb") as file:
+            config = tomllib.load(file)
+        for node_id in (args.id, config["seed_id"]):
+            if not isinstance(node_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", node_id):
+                raise ValueError(f"Invalid node ID: {node_id!r}.")
+        seed = config["seed_endpoint"]
+        seed_host, seed_port = parse_address(seed)
+        endpoint = args.join or seed
+        parse_address(endpoint)
+        token = config["cluster_token"]
+        if not isinstance(token, str) or not token.strip():
+            raise ValueError("cluster_token must be a non-empty string.")
+        bootstrap = args.id == config["seed_id"] and args.join is None
+        host = args.host or (seed_host if bootstrap else routed_address(endpoint))
+        client_port = args.client_port
+        if client_port is None:
+            client_port = seed_port if bootstrap else 2379
+        if bootstrap and (host != seed_host or client_port != seed_port):
+            raise ValueError("The seed's advertised host and client port must match seed_endpoint.")
+        client, peer, player_address = (
+            f"{host}:{port}" for port in (client_port, args.peer_port, args.player_port)
+        )
+        for address in (client, peer, player_address):
+            parse_address(address)
+        if len({client, peer, player_address}) != 3:
+            raise ValueError("The client, peer, and player ports must be different.")
+    except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
+        parser.error(f"Invalid cluster configuration: {exc}")
+
+    etcd, etcdctl = shutil.which("etcd"), shutil.which("etcdctl")
+    if etcd is None or etcdctl is None:
+        parser.error("Install etcd and etcdctl and make them available on PATH.")
+    control = EtcdControl(etcdctl)
+    data_root = args.data_root.resolve()
+    data_dir = data_root / args.id
+    boot_marker = data_root / f".{args.id}.bootstrapped"
+    peer_url, client_url = f"http://{peer}", f"http://{client}"
     member_cmd = [
-        etcd, "--name", args.id, "--data-dir", str(args.data_root.resolve() / args.id),
-        "--listen-client-urls", client, "--advertise-client-urls", client,
-        "--listen-peer-urls", peer, "--initial-advertise-peer-urls", peer,
-        "--initial-cluster", cluster, "--initial-cluster-token", token, "--initial-cluster-state", "new",
+        etcd, "--name", args.id, "--data-dir", str(data_dir),
+        "--listen-client-urls", client_url, "--advertise-client-urls", client_url,
+        "--listen-peer-urls", peer_url, "--initial-advertise-peer-urls", peer_url,
     ]
-    player_cmd = [
-        sys.executable, "-c", "from sync_music_player.cli import main; main()",
-        "--id", args.id, "--listen", local["player"],
-        "--peers", *(f"{node_id}={node['player']}" for node_id, node in peers.items()),
-        "--etcd-endpoints", local["client"], *(node["client"] for node in peers.values()),
-    ]
-    if args.no_audio:
-        player_cmd.append("--no-audio")
 
     def interrupt(_signum, _frame):
         raise KeyboardInterrupt
@@ -95,13 +186,67 @@ def main():
     log_path = ROOT / "logs" / f"etcd-{args.id}.log"
     log_path.parent.mkdir(exist_ok=True)
     try:
+        check_local_ports((client, peer, player_address))
+        expected_cluster = expected_member = None
+        if not (data_dir / "member" / "wal").is_dir():
+            if bootstrap:
+                if boot_marker.exists():
+                    raise RuntimeError(f"This seed was already started; restore its data at {data_dir}.")
+                cluster = f"{args.id}={peer_url}"
+                initial_state = "new"
+            else:
+                if client == endpoint:
+                    raise RuntimeError("The joining member needs a client address different from its seed.")
+                print(f"Looking for the existing cluster via {endpoint}...", flush=True)
+                expected_cluster, expected_member, entries = control.join(endpoint, args.id, peer_url)
+                cluster = ",".join(
+                    f"{args.id if entry['ID'] == expected_member else entry['name']}={url}"
+                    for entry in entries for url in entry["peerURLs"]
+                )
+                initial_state = "existing"
+            member_cmd.extend(("--initial-cluster", cluster, "--initial-cluster-state", initial_state,
+                               "--initial-cluster-token", token))
+
         with log_path.open("ab") as log:
             member = subprocess.Popen(member_cmd, cwd=ROOT, stdout=log, stderr=log, start_new_session=True)
         print(f"etcd member {args.id}: PID {member.pid} ({log_path})", flush=True)
+
+        def finish_join():
+            if expected_member is not None:
+                header = control.call(client, "endpoint", "status")[0]["Status"]["header"]
+                if (header["cluster_id"], header["member_id"]) != (expected_cluster, expected_member):
+                    raise RuntimeError(f"etcd at {client} does not match the member registered through {endpoint}.")
+                return control.promote_local(endpoint, peer_url)
+            try:
+                return control.promote_local(client, peer_url)
+            except (MembershipError, subprocess.TimeoutExpired):
+                if client == endpoint:
+                    raise
+                # Learners may reject membership RPCs. Promote through an existing voter.
+                return control.promote_local(endpoint, peer_url)
+
+        control.wait_for(endpoint, finish_join, process=member)
+        members = control.wait_for(client, lambda: control.call(client, "member", "list")["members"],
+                                   process=member)
+        if bootstrap:
+            boot_marker.touch()
+        endpoints = dict.fromkeys([
+            client,
+            *(url.removeprefix("http://") for entry in members for url in entry.get("clientURLs", [])),
+        ])
+        player_cmd = [
+            sys.executable, "-c", "from sync_music_player.cli import main; main()",
+            "--id", args.id, "--listen", player_address, "--etcd-endpoints", *endpoints,
+        ]
+        if args.no_audio:
+            player_cmd.append("--no-audio")
         player = subprocess.Popen(player_cmd, cwd=ROOT)
         return player.wait()
     except KeyboardInterrupt:
         return 130
+    except (OSError, RuntimeError) as exc:
+        print(f"Could not start {args.id}: {exc}", file=sys.stderr)
+        return 1
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGINT, signal.SIG_IGN)

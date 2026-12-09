@@ -20,8 +20,9 @@ class EtcdPlayback:
     def __init__(self, endpoints, key):
         self._key = key.encode()
         self._leader_key = self._key + b"/leader"
-        # A single ordered watch covers the instruction and its clock authority.
-        self._range_end = self._leader_key + b"\x00"
+        self._players_prefix = self._key + b"/players/"
+        # Watch instructions, leadership, and player registrations in revision order.
+        self._range_end = self._key + b"/players0"
         self._election = self._key + b"/voters"
         self._endpoints = endpoints
         self._channels = [
@@ -39,21 +40,25 @@ class EtcdPlayback:
         self._endpoint_index = 0
         self.watching_endpoint = None
         self._ownership = None
+        self.players = {}
 
     @property
     def leadership_generation(self):
         return self._ownership.rev if self._ownership is not None else None
 
-    async def _guarded_put(self, channel, ownership, key, value, *, lease=0):
-        # The ownership check and the write run in the same transaction.
+    async def _put_if_created_at(self, channel, check_key, revision, key, value, *, lease=0):
         request = pb.TxnRequest(
-            compare=[pb.Compare(target=pb.Compare.CREATE, key=ownership.key,
-                                create_revision=ownership.rev)],
+            compare=[pb.Compare(target=pb.Compare.CREATE, key=check_key, create_revision=revision)],
             success=[pb.RequestOp(request_put=pb.PutRequest(
                 key=key, value=json.dumps(value).encode(), lease=lease,
             ))],
         )
-        response = await rpc.KVStub(channel).Txn(request, timeout=3)
+        return await rpc.KVStub(channel).Txn(request, timeout=3)
+
+    async def _guarded_put(self, channel, ownership, key, value, *, lease=0):
+        response = await self._put_if_created_at(
+            channel, ownership.key, ownership.rev, key, value, lease=lease,
+        )
         if not response.succeeded:
             raise PermissionError("Playback leadership was lost.")
         return response.header.revision
@@ -81,16 +86,23 @@ class EtcdPlayback:
         finally:
             stream.cancel()
 
-    async def _campaign(self, channel, node_id):
+    async def _campaign(self, channel, node_id, address):
         leases = rpc.LeaseStub(channel)
         grant = await leases.LeaseGrant(pb.LeaseGrantRequest(ttl=LEASE_TTL), timeout=3)
         if grant.id == 0 or grant.ttl <= 0:
             raise RuntimeError("etcd did not grant an election lease")
         keeper = asyncio.create_task(self._keep_alive(leases, grant.id, grant.ttl))
-        candidacy = asyncio.ensure_future(election_rpc.ElectionStub(channel).Campaign(
-            election.CampaignRequest(name=self._election, lease=grant.id, value=node_id.encode()),
-        ))
+        candidacy = None
         try:
+            registration = self._players_prefix + node_id.encode()
+            result = await self._put_if_created_at(
+                channel, registration, 0, registration, address, lease=grant.id,
+            )
+            if not result.succeeded:
+                raise PermissionError(f"Player ID {node_id!r} is already registered.")
+            candidacy = asyncio.ensure_future(election_rpc.ElectionStub(channel).Campaign(
+                election.CampaignRequest(name=self._election, lease=grant.id, value=node_id.encode()),
+            ))
             done, _ = await asyncio.wait((keeper, candidacy), return_when=asyncio.FIRST_COMPLETED)
             if keeper in done:
                 await keeper
@@ -108,23 +120,39 @@ class EtcdPlayback:
         finally:
             self._ownership = None
             keeper.cancel()
-            candidacy.cancel()
-            await asyncio.gather(keeper, candidacy, return_exceptions=True)
+            if candidacy is not None:
+                candidacy.cancel()
+                await asyncio.gather(keeper, candidacy, return_exceptions=True)
+            else:
+                await asyncio.gather(keeper, return_exceptions=True)
             try:
                 await leases.LeaseRevoke(pb.LeaseRevokeRequest(id=grant.id), timeout=1)
             except grpc.aio.AioRpcError:
                 # If etcd is unreachable, the lease expires on its own.
                 pass
 
-    async def campaign(self, node_id):
+    async def campaign(self, node_id, address):
         idx = 0
         while True:
             try:
-                await self._campaign(self._channels[idx], node_id)
+                await self._campaign(self._channels[idx], node_id, address)
             except (grpc.aio.AioRpcError, TimeoutError, PermissionError, RuntimeError) as exc:
                 logging.warning("etcd election session ended: %s", exc)
             idx = (idx + 1) % len(self._channels)
             await asyncio.sleep(1)
+
+    def _apply_registration(self, key, value):
+        try:
+            node_id = key[len(self._players_prefix):].decode()
+            if value is None:
+                self.players.pop(node_id, None)
+            else:
+                address = json.loads(value)
+                if not isinstance(address, str) or not address:
+                    raise ValueError("Invalid player address")
+                self.players[node_id] = address
+        except ValueError as exc:
+            logging.warning("Ignoring invalid player registration: %s", exc)
 
     async def follow(self, apply_playback, observe_leader):
         last_revision = None
@@ -138,6 +166,10 @@ class EtcdPlayback:
                     pb.RangeRequest(key=self._key, range_end=self._range_end), timeout=3,
                 )
                 values = {entry.key: entry for entry in snapshot.kvs}
+                self.players.clear()
+                for key, entry in values.items():
+                    if key.startswith(self._players_prefix):
+                        self._apply_registration(key, entry.value)
                 leader = values.get(self._leader_key)
                 await observe_leader(leader.value if leader else None)
                 current = values.get(self._key)
@@ -162,6 +194,8 @@ class EtcdPlayback:
                             value = None if deleted else event.kv.value
                             if event.kv.key == self._leader_key:
                                 await observe_leader(value)
+                            elif event.kv.key.startswith(self._players_prefix):
+                                self._apply_registration(event.kv.key, value)
                             elif event.kv.key == self._key:
                                 await apply_playback(value, revision=event.kv.mod_revision)
                                 last_revision = 0 if deleted else event.kv.mod_revision

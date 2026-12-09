@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import time
+from urllib.parse import urlsplit
 
 import grpc
 
@@ -39,7 +40,7 @@ def _parse_playback_command(value):
 
 class MusicSyncNode:
     def __init__(
-        self, node_id, listen_address, peers, *, etcd_endpoints,
+        self, node_id, listen_address, *, etcd_endpoints, advertise_address=None,
         no_audio=False, lead_time=DEFAULT_LEAD_TIME, etcd_key=DEFAULT_KEY,
         sync_interval=DEFAULT_SYNC_INTERVAL, audio_latency_s=0.0,
     ):
@@ -49,7 +50,17 @@ class MusicSyncNode:
         if not clean_id or "\0" in clean_id or "/" in clean_id or "\\" in clean_id or clean_id in (".", ".."):
             raise ValueError("--id must be a non-blank name without path separators.")
         self.node_id = clean_id
-        self.peers = dict(peers)
+        self.advertise_address = listen_address if advertise_address is None else advertise_address
+        try:
+            address = urlsplit(f"//{self.advertise_address}")
+            if (
+                address.hostname in (None, "0.0.0.0", "::", "*")
+                or not address.port or address.username is not None
+                or address.path or address.query or address.fragment
+            ):
+                raise ValueError
+        except ValueError:
+            raise ValueError("Use a reachable host:port in --listen or --advertise.") from None
         self.leader_id = None
         self.leader_generation = None
         self.etcd_endpoints = tuple(etcd_endpoints)
@@ -82,6 +93,12 @@ class MusicSyncNode:
         return self._etcd.watching_endpoint if self._etcd is not None else None
 
     @property
+    def peers(self):
+        if self._etcd is None:
+            return {}
+        return {node_id: address for node_id, address in self._etcd.players.items() if node_id != self.node_id}
+
+    @property
     def role(self):
         if self.leader_id is None:
             return "electing"
@@ -101,7 +118,7 @@ class MusicSyncNode:
         self._etcd = EtcdPlayback(self.etcd_endpoints, self.etcd_key)
         self._clock_task = asyncio.create_task(self._sync_time_to_leader_loop())
         self._watch_task = asyncio.create_task(self._etcd.follow(self.apply_playback, self._observe_leader))
-        self._election_task = asyncio.create_task(self._etcd.campaign(self.node_id))
+        self._election_task = asyncio.create_task(self._etcd.campaign(self.node_id, self.advertise_address))
 
     async def _observe_leader(self, value):
         leader_id, generation = None, None
@@ -131,7 +148,7 @@ class MusicSyncNode:
                 return
             address = self.peers.get(leader_id)
             if address is None:
-                logging.warning("No direct peer address configured for playback leader %s", leader_id)
+                logging.warning("No discovered address for playback leader %s", leader_id)
                 return
             await clock.sync(self._peer_client, leader_id, address, self.node_id)
 

@@ -15,20 +15,6 @@ from sync_music_player.node import DEFAULT_LEAD_TIME, DEFAULT_SYNC_INTERVAL, Mus
 MAX_TRACK_SUGGESTIONS = 5
 
 
-def parse_peers(specs):
-    peers = {}
-    for spec in specs:
-        raw_id, raw_addr = spec.split("=", 1) if "=" in spec else (spec, spec)
-        peer_id = raw_id.strip()
-        peer_addr = raw_addr.strip()
-        if not peer_id or not peer_addr:
-            raise ValueError(f"Invalid peer '{spec}': expected 'node_id=host:port'.")
-        if peer_id in peers:
-            raise ValueError(f"Duplicate peer ID '{peer_id}'.")
-        peers[peer_id] = peer_addr
-    return peers
-
-
 def _start_input_reader(loop, prompt):
     """Read stdin lines in a daemon thread so blocking input() cannot stall shutdown."""
     queue = asyncio.Queue()
@@ -195,7 +181,7 @@ def _build_parser():
     parser = ArgumentParser(prog="sync-music-player", description="Synchronized music player using etcd over gRPC.")
     parser.add_argument("--id", required=True, help="Unique node ID (e.g., node-1).")
     parser.add_argument("--listen", required=True, help="Listen address for direct clock sync and peer health checks.")
-    parser.add_argument("--peers", nargs="*", default=[], help="Direct peers in 'id=host:port' form.")
+    parser.add_argument("--advertise", help="Reachable player address to register in etcd (defaults to --listen).")
     parser.add_argument("--etcd-endpoints", required=True, nargs="+", metavar="HOST:PORT", help="etcd v3 client endpoints.")
     parser.add_argument("--etcd-key", default=DEFAULT_KEY, help="Shared etcd key for this playback group.")
     parser.add_argument("--no-audio", action="store_true", help="Disable pygame audio initialization.")
@@ -211,9 +197,8 @@ def main():
     args = parser.parse_args()
 
     try:
-        peers = parse_peers(args.peers)
         node = MusicSyncNode(
-            args.id, args.listen, peers, etcd_endpoints=args.etcd_endpoints,
+            args.id, args.listen, etcd_endpoints=args.etcd_endpoints, advertise_address=args.advertise,
             no_audio=args.no_audio, etcd_key=args.etcd_key,
             lead_time=args.lead_time, sync_interval=args.sync_interval,
             audio_latency_s=args.audio_latency_ms / 1000,
