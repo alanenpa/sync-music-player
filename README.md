@@ -4,90 +4,63 @@
 
 # Sync Music Player
 
-Distributed synchronized music player built with Python, `grpcio`, and `pygame`. Players share playback state through etcd's gRPC API and use direct gRPC connections for clock synchronization and peer health checks.
+Each node runs a player and an etcd member. etcd replicates playback commands with Raft, and the players elect a playback leader automatically.
+
+## How etcd is used
+
+- **Shared playback state.** `play` and `stop` update `/sync-player/playback/current`. Every player watches that key and applies the latest instruction locally.
+- **Raft consensus.** The etcd members agree on the order of writes. With three members, two are enough to commit a write. A commit confirms that the instruction was stored, while each player handles its own audio output.
+- **Playback leader fault tolerance.** Players elect a playback leader using an [etcd lease](https://etcd.io/docs/v3.6/learning/api/#lease-api). Every playback write checks that the publisher still owns leadership. If the leader goes offline, another player takes over and followers sync their clocks to it. The playback leader and etcd's internal Raft leader are elected separately.
 
 ## Setup
 
-1. Update the virtual environment:
-```bash
-uv sync
-```
+Install [etcd and etcdctl](https://etcd.io/docs/v3.6/install/), then run `uv sync` in the project directory. Make sure the same files are available in `tracks/` on each machine.
 
-2. Install [`etcd`](https://etcd.io/docs/v3.5/install/#installation-via-os-packages) separately before running. 
-3. Ensure the same audio files are available in `tracks/` on every node (for example `tracks/blinkmoth.mp3` and `tracks/verclub.mp3`).
+## Run locally
 
-
-## Project Structure
-
-```text
-proto/                 # etcd playback and direct peer RPC definitions
-scripts/
-└── generate_proto.py  # Compiles protobufs into src/sync_music_player/rpc/generated/
-tracks/                # Local audio files played by name
-src/sync_music_player/
-├── cli.py             # CLI flags and interactive command loop
-├── node.py            # MusicSyncNode orchestrator
-├── etcd_playback.py   # Publish and watch shared playback state
-├── clock.py           # Ping-based clock offset estimation
-├── audio.py           # Scheduled playback via pygame.mixer
-└── rpc/
-    ├── client.py      # Direct peer ping and health requests
-    ├── server.py      # Direct peer ping and health endpoints
-    └── generated/     # Generated protobuf/gRPC modules
-```
-
-## Usage
-
-### Local
-
-1. Start `etcd` in its own terminal (default client endpoint `127.0.0.1:2379`):
-   ```bash
-   etcd
-   ```
-2. Start the leader from the project directory:
-   ```bash
-   uv run sync-music-player --id node-1 --role leader --listen 127.0.0.1:6000 --peers node-2=127.0.0.1:6001 --etcd-endpoints 127.0.0.1:2379
-   ```
-3. Start a follower in another terminal (add `--no-audio` if testing on one machine):
-   ```bash
-   uv run sync-music-player --id node-2 --role follower --leader-id node-1 --listen 127.0.0.1:6001 --peers node-1=127.0.0.1:6000 --etcd-endpoints 127.0.0.1:2379
-   ```
-
-### Distributed
-
-Example across two machines on the same network (`Machine A: 192.168.1.10` and `Machine B: 192.168.1.20`):
-
-1. Find each machine's IP address (e.g. `hostname -I`) 
-    - and allow `2379/tcp` (`etcd`) and the player `--listen` ports (`6000/tcp`, `6001/tcp`) through the firewall.
-2. Start `etcd` on Machine A listening on all interfaces:
-   ```bash
-   etcd --listen-client-urls http://0.0.0.0:2379 --advertise-client-urls http://192.168.1.10:2379
-   ```
-3. Start the leader on Machine A:
-   ```bash
-   uv run sync-music-player --id node-1 --role leader --listen 0.0.0.0:6000 --peers node-2=192.168.1.20:6001 --etcd-endpoints 192.168.1.10:2379
-   ```
-4. Start the follower on Machine B:
-   ```bash
-   uv run sync-music-player --id node-2 --role follower --leader-id node-1 --listen 0.0.0.0:6001 --peers node-1=192.168.1.10:6000 --etcd-endpoints 192.168.1.10:2379
-   ```
-
-Players without a `--role` flag default to follower. Each follower needs `--leader-id` matching the leader's entry in `--peers`. Followers sample the leader's monotonic clock at startup, every 30 seconds (`--sync-interval`), and on demand if a `play` command arrives before a fresh sync. Use `--lead-time` to change the leader's five-second margin, `--audio-latency-ms` for output device latency, `--no-audio` to disable `pygame.mixer`, and `--etcd-key` to isolate playback groups (default `/sync-player/playback/current`). Multiple addresses after `--etcd-endpoints` should point to members of the same etcd cluster. Clock sync estimates an offset without changing the system clock; etcd and peer connections use plaintext gRPC on a trusted network.
-
-### Interactive Commands
-
-- `play <track>` — Publish a track from `tracks/` from the leader with a five-second lead time (by filename or name without extension, e.g. `play blinkmoth` or `play verclub.mp3`).
-- `stop` — Stop current or scheduled playback across the group from the leader.
-- `tracks` — List available audio files in `tracks/`.
-- `status` — Show the local role, etcd watch connection, and the follower's clock offset, estimated error, round-trip time, and time since the last sync. Query configured peers for their watch status and response time.
-- `quit` / `exit` — Shut down the node gracefully (also handled on `Ctrl+C` and `SIGTERM`).
-
-The latest published command takes precedence, and a newly scheduled track lets active playback continue until the new start time. A live update that arrives late can seek ahead in the track. Reconnecting players skip expired start times from their initial read. Monotonic timestamps belong to the leader host's current boot, so clear the previous playback by issuing `stop` if that host reboots before starting a new track. Logs are written to `logs/<node_id>.log`.
-
-## Regenerating gRPC Stubs
-
-If a file under `proto/` changes, regenerate the stubs with:
+For local testing, use the default settings in `cluster.toml`. From the project directory, run one command per terminal, starting with `node-1`. The launcher starts etcd for you. Add `--no-audio` for a silent test.
 
 ```bash
-uv run python scripts/generate_proto.py
+# Terminal 1
+uv run python scripts/run_node.py --id node-1
+
+# Terminal 2
+uv run python scripts/run_node.py --id node-2 \
+  --client-port 22379 --peer-port 22380 --player-port 6001
+
+# Terminal 3
+uv run python scripts/run_node.py --id node-3 \
+  --client-port 32379 --peer-port 32380 --player-port 6002
 ```
+
+Type `status` to find the playback leader. On that node, type `play blinkmoth.mp3` or `stop`. Use `tracks` to list filenames.
+
+## Run on separate machines
+
+1. Set `seed_endpoint` in `cluster.toml` to the seed machine's LAN address, such as `192.168.1.10:2379`. Copy the same address to every machine.
+2. Allow TCP ports `2379`, `2380`, and `6000` between the machines on a trusted network.
+3. Start the initial node first. On each machine, run `uv run python scripts/run_node.py --id node-1`, replacing `node-1` with that machine's ID.
+
+New nodes join automatically as learners (non-voting members) and become voters once they catch up with the Raft log. If the seed (the initial node) is offline, a new machine can use `--join HOST:PORT` to contact another voter.
+
+## Restart or start fresh
+
+`quit` or `exit` stops both the player and its etcd process. Restart with the same ID, ports, and data directory to rejoin as the same voter.
+
+For a fresh local demo, stop the old launchers and pass the same **unused** `--data-root` to all three commands. The previous demo's etcd files (the playback state, Raft log, and membership) stay in their original directory. If a port is still occupied, stop the old process using it or choose a free port. Check `logs/etcd-<node-id>.log` if startup stalls.
+
+
+## Try failover
+
+1. With three nodes running, type `status` and start `play blinkmoth.mp3` on the playback leader.
+2. Quit that node. The remaining two retain quorum. Use `status` to find the new playback leader and try `stop` there.
+3. Quit one more node. New writes can't commit until a second voter returns. Restart a stopped node with its saved data.
+
+To inspect the local **Raft leader** separately:
+
+```bash
+etcdctl --endpoints=127.0.0.1:2379,127.0.0.1:22379,127.0.0.1:32379 \
+  endpoint status --write-out=table
+```
+
+After editing a protobuf, regenerate the bindings with `uv run python scripts/generate_proto.py`.
