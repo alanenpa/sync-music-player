@@ -20,20 +20,14 @@ def validate_track_name(track_name):
 
 
 def resolve_track(track_name, tracks_dir=DEFAULT_TRACKS_DIR):
-    """Resolve a track name inside tracks_dir by filename or stem."""
+    """Resolve a track by its complete filename inside tracks_dir."""
     name = validate_track_name(track_name)
-
+    if not Path(name).suffix:
+        raise FileNotFoundError(f"Use the full filename including the extension, e.g. '{name}.mp3'.")
     base = Path(tracks_dir)
     exact = base / name
     if exact.is_file():
         return exact
-
-    matches = [base / fname for fname in list_tracks(base) if Path(fname).stem == name]
-    if len(matches) == 1:
-        return matches[0]
-    if len(matches) > 1:
-        names = ", ".join(path.name for path in matches)
-        raise ValueError(f"Ambiguous track name '{track_name}': matches {names}")
     raise FileNotFoundError(f"Audio file not found in '{base}': '{track_name}'")
 
 

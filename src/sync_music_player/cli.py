@@ -134,7 +134,7 @@ async def _handle_stop(node):
 
 
 async def run(node):
-    commands = "Commands: play <track>, stop, tracks, status, quit"
+    commands = "Commands: play <filename>, stop, tracks, status, quit"
     loop = asyncio.get_running_loop()
     with _shutdown_signals(loop) as stop_event:
         try:
