@@ -47,7 +47,15 @@ New nodes join automatically as learners (non-voting members) and become voters 
 
 `quit` or `exit` stops both the player and its etcd process. Restart with the same ID, ports, and data directory to rejoin as the same voter.
 
-For a fresh local demo, stop the old launchers and pass the same **unused** `--data-root` to all three commands. The previous demo's etcd files (the playback state, Raft log, and membership) stay in their original directory. If a port is still occupied, stop the old process using it or choose a free port. Check `logs/etcd-<node-id>.log` if startup stalls.
+For a fresh local demo, stop the old launchers and run the seed with `--fresh`:
+
+```bash
+uv run python scripts/run_node.py --id node-1 --fresh
+```
+
+Wait for its prompt, then use the normal terminal 2 and 3 commands. They pick up the new data root automatically in the same project checkout. Later restarts use it too. Pass `--data-root PATH` if you want to open a different saved demo explicitly.
+
+The previous demo's etcd files (playback state, Raft log, and membership) stay in their original directory. If a port is occupied, stop the old process using it or choose a free port. Check `logs/etcd-<node-id>.log` if startup stalls.
 
 
 ## Try failover

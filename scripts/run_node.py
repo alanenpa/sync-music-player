@@ -1,6 +1,7 @@
 """Start a player and its etcd voter using a shared seed configuration."""
 
 import argparse
+from ipaddress import ip_address
 import json
 from pathlib import Path
 import re
@@ -9,6 +10,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 
@@ -29,6 +31,24 @@ def routed_address(endpoint):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.connect((host, port))
         return sock.getsockname()[0]
+
+
+def is_loopback(host):
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return host.lower() == "localhost"
+
+
+def active_data_root(base, marker, cluster):
+    if marker.is_file():
+        selection = json.loads(marker.read_text())
+        if selection["cluster"] == cluster:
+            name = selection["directory"]
+            if not re.fullmatch(r"demo-[a-zA-Z0-9_]+", name) or not (base / name).is_dir():
+                raise RuntimeError("The active demo directory is missing. Start the seed with --fresh.")
+            return base / name, f"{cluster['cluster_token']}-{name}"
+    return base, cluster["cluster_token"]
 
 
 def check_local_ports(addresses):
@@ -131,7 +151,9 @@ def main():
     parser.add_argument("--client-port", type=int, help="Defaults to the seed's configured port or 2379.")
     parser.add_argument("--peer-port", type=int, default=2380)
     parser.add_argument("--player-port", type=int, default=6000)
-    parser.add_argument("--data-root", type=Path, default=ROOT / ".etcd-data")
+    data = parser.add_mutually_exclusive_group()
+    data.add_argument("--data-root", type=Path, help="Override the saved local demo or default data directory.")
+    data.add_argument("--fresh", action="store_true", help="Create a new local demo data directory on the seed.")
     parser.add_argument("--no-audio", action="store_true")
     args = parser.parse_args()
     try:
@@ -161,6 +183,9 @@ def main():
             parse_address(address)
         if len({client, peer, player_address}) != 3:
             raise ValueError("The client, peer, and player ports must be different.")
+        local_demo = is_loopback(seed_host) and is_loopback(host)
+        if args.fresh and not (bootstrap and local_demo):
+            raise ValueError("--fresh is for the seed of a local loopback demo.")
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
         parser.error(f"Invalid cluster configuration: {exc}")
 
@@ -168,15 +193,10 @@ def main():
     if etcd is None or etcdctl is None:
         parser.error("Install etcd and etcdctl and make them available on PATH.")
     control = EtcdControl(etcdctl)
-    data_root = args.data_root.resolve()
-    data_dir = data_root / args.id
-    boot_marker = data_root / f".{args.id}.bootstrapped"
+    base = ROOT / ".etcd-data"
+    marker = base / ".active-demo"
+    cluster_config = {"seed_id": config["seed_id"], "seed_endpoint": seed, "cluster_token": token}
     peer_url, client_url = f"http://{peer}", f"http://{client}"
-    member_cmd = [
-        etcd, "--name", args.id, "--data-dir", str(data_dir),
-        "--listen-client-urls", client_url, "--advertise-client-urls", client_url,
-        "--listen-peer-urls", peer_url, "--initial-advertise-peer-urls", peer_url,
-    ]
 
     def interrupt(_signum, _frame):
         raise KeyboardInterrupt
@@ -187,6 +207,23 @@ def main():
     log_path.parent.mkdir(exist_ok=True)
     try:
         check_local_ports((client, peer, player_address))
+        if args.fresh:
+            base.mkdir(exist_ok=True)
+            data_root = Path(tempfile.mkdtemp(prefix="demo-", dir=base))
+            token = f"{token}-{data_root.name}"
+        elif args.data_root is not None:
+            data_root = args.data_root.resolve()
+        elif local_demo:
+            data_root, token = active_data_root(base, marker, cluster_config)
+        else:
+            data_root = base
+        data_dir = data_root / args.id
+        boot_marker = data_root / f".{args.id}.bootstrapped"
+        member_cmd = [
+            etcd, "--name", args.id, "--data-dir", str(data_dir),
+            "--listen-client-urls", client_url, "--advertise-client-urls", client_url,
+            "--listen-peer-urls", peer_url, "--initial-advertise-peer-urls", peer_url,
+        ]
         expected_cluster = expected_member = None
         if not (data_dir / "member" / "wal").is_dir():
             if bootstrap:
@@ -230,6 +267,11 @@ def main():
                                    process=member)
         if bootstrap:
             boot_marker.touch()
+        if args.fresh:
+            pending = data_root / ".activate"
+            pending.write_text(json.dumps({"cluster": cluster_config, "directory": data_root.name}))
+            pending.replace(marker)
+        print(f"Using etcd data root: {data_root}", flush=True)
         endpoints = dict.fromkeys([
             client,
             *(url.removeprefix("http://") for entry in members for url in entry.get("clientURLs", [])),
@@ -244,7 +286,7 @@ def main():
         return player.wait()
     except KeyboardInterrupt:
         return 130
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, ValueError, KeyError) as exc:
         print(f"Could not start {args.id}: {exc}", file=sys.stderr)
         return 1
     finally:
