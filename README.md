@@ -37,8 +37,11 @@ Type `status` to find the playback leader. On that node, type `play blinkmoth.mp
 
 ## Run on separate machines
 
-1. Set `seed_endpoint` in `cluster.toml` to the seed machine's LAN address, such as `192.168.1.10:2379`. Copy the same address to every machine.
-2. Allow TCP ports `2379`, `2380`, and `6000` between the machines on a trusted network.
+1. On every machine, set `seed_endpoint` in `cluster.toml` to the initial node's LAN IP address and etcd port, for example `192.168.1.10:2379`.
+2. Each node uses three TCP ports. Allow them between the machines on a trusted network:
+   - `2379` for etcd client traffic, including joins and playback updates.
+   - `2380` for Raft elections and replication between etcd members.
+   - `6000` for direct player gRPC calls, including clock sync and health checks.
 3. Start the initial node first. On each machine, run `uv run python scripts/run_node.py --id node-1`, replacing `node-1` with that machine's ID.
 
 New nodes join automatically as learners (non-voting members) and become voters once they catch up with the Raft log. If the seed (the initial node) is offline, a new machine can use `--join HOST:PORT` to contact another voter.
