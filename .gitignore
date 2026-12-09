@@ -36,6 +36,9 @@ MANIFEST
 pip-log.txt
 pip-delete-this-directory.txt
 
+# Local etcd member data
+/.etcd-data/
+
 # Unit test / coverage reports
 htmlcov/
 .tox/

@@ -89,6 +89,7 @@ async def _handle_status(node):
     endpoint = node.watching_endpoint
     watch = f"watching via {endpoint}" if endpoint else "connecting"
     print(f"Node '{node.node_id}' | role={node.role} | etcd {watch} | key={node.etcd_key}")
+    print(f"  Playback leader: {node.leader_id or 'electing'} (generation: {node.leader_generation or '-'})")
     if node.role == "follower":
         if node.clock.last_sync_s is None:
             print(f"  Clock: waiting for a successful ping to {node.leader_id}")
@@ -193,9 +194,6 @@ def _build_parser():
     """Build and return the CLI argument parser."""
     parser = ArgumentParser(prog="sync-music-player", description="Synchronized music player using etcd over gRPC.")
     parser.add_argument("--id", required=True, help="Unique node ID (e.g., node-1).")
-    parser.add_argument("--role", choices=["leader", "follower"], default="follower",
-                        help="Manually assigned playback role (default: follower).")
-    parser.add_argument("--leader-id", help="Leader's node ID from --peers (required for followers).")
     parser.add_argument("--listen", required=True, help="Listen address for direct clock sync and peer health checks.")
     parser.add_argument("--peers", nargs="*", default=[], help="Direct peers in 'id=host:port' form.")
     parser.add_argument("--etcd-endpoints", required=True, nargs="+", metavar="HOST:PORT", help="etcd v3 client endpoints.")
@@ -215,8 +213,8 @@ def main():
     try:
         peers = parse_peers(args.peers)
         node = MusicSyncNode(
-            args.id, args.listen, peers, etcd_endpoints=args.etcd_endpoints, role=args.role,
-            leader_id=args.leader_id, no_audio=args.no_audio, etcd_key=args.etcd_key,
+            args.id, args.listen, peers, etcd_endpoints=args.etcd_endpoints,
+            no_audio=args.no_audio, etcd_key=args.etcd_key,
             lead_time=args.lead_time, sync_interval=args.sync_interval,
             audio_latency_s=args.audio_latency_ms / 1000,
         )

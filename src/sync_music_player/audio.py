@@ -96,6 +96,10 @@ class AudioPlayer:
                 pygame.mixer.music.stop()
             logging.info("Playback stopped")
 
+    async def cancel_pending_play(self):
+        async with self._playback_lock:
+            await self._cancel_scheduled_play()
+
     async def _play_at(self, track_path, deadline):
         try:
             data = None

@@ -5,11 +5,17 @@ package etcdserverpb;
 // https://github.com/etcd-io/etcd/blob/v3.6.0/api/etcdserverpb/rpc.proto
 service KV {
   rpc Range(RangeRequest) returns (RangeResponse);
-  rpc Put(PutRequest) returns (PutResponse);
+  rpc Txn(TxnRequest) returns (TxnResponse);
 }
 
 service Watch {
   rpc Watch(stream WatchRequest) returns (stream WatchResponse);
+}
+
+service Lease {
+  rpc LeaseGrant(LeaseGrantRequest) returns (LeaseGrantResponse);
+  rpc LeaseRevoke(LeaseRevokeRequest) returns (LeaseRevokeResponse);
+  rpc LeaseKeepAlive(stream LeaseKeepAliveRequest) returns (stream LeaseKeepAliveResponse);
 }
 
 message ResponseHeader {
@@ -17,6 +23,7 @@ message ResponseHeader {
 }
 
 message PlaybackKeyValue {
+  bytes key = 1;
   int64 mod_revision = 3;
   bytes value = 5;
 }
@@ -32,6 +39,7 @@ message PlaybackEvent {
 
 message RangeRequest {
   bytes key = 1;
+  bytes range_end = 2;
 }
 
 message RangeResponse {
@@ -42,14 +50,36 @@ message RangeResponse {
 message PutRequest {
   bytes key = 1;
   bytes value = 2;
+  int64 lease = 3;
 }
 
-message PutResponse {
+message Compare {
+  enum Target {
+    VERSION = 0;
+    CREATE = 1;
+  }
+  Target target = 2;
+  bytes key = 3;
+  int64 create_revision = 5;
+}
+
+message RequestOp {
+  PutRequest request_put = 2;
+}
+
+message TxnRequest {
+  repeated Compare compare = 1;
+  repeated RequestOp success = 2;
+}
+
+message TxnResponse {
   ResponseHeader header = 1;
+  bool succeeded = 2;
 }
 
 message WatchCreateRequest {
   bytes key = 1;
+  bytes range_end = 2;
   int64 start_revision = 3;
 }
 
@@ -62,4 +92,27 @@ message WatchResponse {
   bool canceled = 4;
   string cancel_reason = 6;
   repeated PlaybackEvent events = 11;
+}
+
+message LeaseGrantRequest {
+  int64 ttl = 1;
+}
+
+message LeaseGrantResponse {
+  int64 id = 2;
+  int64 ttl = 3;
+}
+
+message LeaseRevokeRequest {
+  int64 id = 1;
+}
+
+message LeaseRevokeResponse {}
+
+message LeaseKeepAliveRequest {
+  int64 id = 1;
+}
+
+message LeaseKeepAliveResponse {
+  int64 ttl = 3;
 }

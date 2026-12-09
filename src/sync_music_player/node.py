@@ -31,13 +31,16 @@ def _parse_playback_command(value):
     start_at = command["start_at_leader_monotonic"]
     if type(start_at) not in (int, float) or not math.isfinite(start_at):
         raise ValueError("Invalid start time")
-    return ("play", track_name, start_at)
+    generation = command["generation"]
+    if type(generation) is not int or generation <= 0:
+        raise ValueError("Invalid playback leadership generation")
+    return ("play", track_name, start_at, generation)
 
 
 class MusicSyncNode:
     def __init__(
-        self, node_id, listen_address, peers, *, etcd_endpoints, role="follower",
-        leader_id=None, no_audio=False, lead_time=DEFAULT_LEAD_TIME, etcd_key=DEFAULT_KEY,
+        self, node_id, listen_address, peers, *, etcd_endpoints,
+        no_audio=False, lead_time=DEFAULT_LEAD_TIME, etcd_key=DEFAULT_KEY,
         sync_interval=DEFAULT_SYNC_INTERVAL, audio_latency_s=0.0,
     ):
         if not isinstance(node_id, str):
@@ -46,15 +49,9 @@ class MusicSyncNode:
         if not clean_id or "\0" in clean_id or "/" in clean_id or "\\" in clean_id or clean_id in (".", ".."):
             raise ValueError("--id must be a non-blank name without path separators.")
         self.node_id = clean_id
-        if role not in ("leader", "follower"):
-            raise ValueError(f"Invalid role: {role!r}")
-        self.role = role
         self.peers = dict(peers)
-        if role == "follower" and (leader_id == self.node_id or leader_id not in self.peers):
-            raise ValueError("A follower needs --leader-id matching another node in --peers.")
-        if role == "leader" and leader_id is not None:
-            raise ValueError("--leader-id only applies to followers.")
-        self.leader_id = leader_id
+        self.leader_id = None
+        self.leader_generation = None
         self.etcd_endpoints = tuple(etcd_endpoints)
         if not self.etcd_endpoints:
             raise ValueError("At least one etcd endpoint is required")
@@ -69,18 +66,30 @@ class MusicSyncNode:
             raise ValueError("--audio-latency-ms must be non-negative and finite.")
         self.lead_time = lead_time
         self.sync_interval = sync_interval
-        self.clock = ClockSync(is_reference=(role == "leader"), sync_interval=sync_interval)
+        self.clock = ClockSync(sync_interval=sync_interval)
         self.audio = AudioPlayer(no_audio=no_audio, output_latency_s=audio_latency_s)
         self._peer_client = RpcClient()
         self._peer_server = RpcServer(self.node_id, listen_address, lambda: self.watching_endpoint is not None)
         self._etcd = None
         self._watch_task = None
         self._clock_task = None
+        self._election_task = None
         self._clock_sync_lock = asyncio.Lock()
+        self._leader_changed = asyncio.Event()
 
     @property
     def watching_endpoint(self):
         return self._etcd.watching_endpoint if self._etcd is not None else None
+
+    @property
+    def role(self):
+        if self.leader_id is None:
+            return "electing"
+        if self.leader_id != self.node_id:
+            return "follower"
+        if self.leader_generation == self._etcd.leadership_generation:
+            return "leader"
+        return "electing"
 
     async def start(self):
         logging.info(
@@ -90,26 +99,53 @@ class MusicSyncNode:
         self.audio.setup_audio()
         await self._peer_server.start()
         self._etcd = EtcdPlayback(self.etcd_endpoints, self.etcd_key)
-        if self.role == "follower":
-            await self._sync_clock()
-            self._clock_task = asyncio.create_task(self._sync_time_to_leader_loop())
-        self._watch_task = asyncio.create_task(self._etcd.follow(self.apply_playback))
+        self._clock_task = asyncio.create_task(self._sync_time_to_leader_loop())
+        self._watch_task = asyncio.create_task(self._etcd.follow(self.apply_playback, self._observe_leader))
+        self._election_task = asyncio.create_task(self._etcd.campaign(self.node_id))
+
+    async def _observe_leader(self, value):
+        leader_id, generation = None, None
+        if value is not None:
+            try:
+                record = json.loads(value)
+                leader_id, generation = record["node_id"], record["generation"]
+                if not isinstance(leader_id, str) or not leader_id or type(generation) is not int or generation <= 0:
+                    raise ValueError("Invalid leader identity or generation")
+            except (TypeError, KeyError, ValueError) as exc:
+                logging.warning("Ignoring invalid etcd leadership state: %s", exc)
+                leader_id, generation = None, None
+
+        if (leader_id, generation) == (self.leader_id, self.leader_generation):
+            return
+        self.leader_id, self.leader_generation = leader_id, generation
+        self.clock = ClockSync(is_reference=(leader_id == self.node_id), sync_interval=self.sync_interval)
+        self._leader_changed.set()
+        logging.info("Playback leader: node=%s generation=%s", leader_id, generation)
+        # Already-playing audio can continue; an old clock cannot schedule a new start.
+        await self.audio.cancel_pending_play()
 
     async def _sync_clock(self, *, only_if_unsynced=False):
         async with self._clock_sync_lock:
-            if only_if_unsynced and self.clock.synced:
+            leader_id, clock = self.leader_id, self.clock
+            if leader_id is None or leader_id == self.node_id or (only_if_unsynced and clock.synced):
                 return
-            await self.clock.sync(
-                self._peer_client, self.leader_id, self.peers[self.leader_id], self.node_id,
-            )
+            address = self.peers.get(leader_id)
+            if address is None:
+                logging.warning("No direct peer address configured for playback leader %s", leader_id)
+                return
+            await clock.sync(self._peer_client, leader_id, address, self.node_id)
 
     async def _sync_time_to_leader_loop(self):
         while True:
-            await asyncio.sleep(self.sync_interval)
+            self._leader_changed.clear()
             try:
                 await self._sync_clock()
             except Exception as exc:
                 logging.exception(f"Unexpected error in clock sync loop: {exc}")
+            try:
+                await asyncio.wait_for(self._leader_changed.wait(), self.sync_interval)
+            except TimeoutError:
+                pass
 
     async def check_peers(self):
         async def check(peer_id, address):
@@ -127,22 +163,26 @@ class MusicSyncNode:
 
     def _require_leader(self):
         if self.role != "leader":
-            raise PermissionError("Only the leader can publish playback commands.")
+            if self.leader_id is None or self.leader_id == self.node_id:
+                raise PermissionError("No playback leader is ready yet.")
+            raise PermissionError(f"Send playback commands to the elected leader, {self.leader_id}.")
+        return self.leader_generation
 
     async def publish_play(self, track_name):
-        self._require_leader()
+        generation = self._require_leader()
         resolved = resolve_track(track_name, self.audio.tracks_dir)
         return await self._etcd.publish({
             "action": "play",
             "track_path": resolved.name,
             "start_at_leader_monotonic": self.clock.leader_now() + self.lead_time,
-        })
+            "generation": generation,
+        }, generation)
 
     async def publish_stop(self):
-        self._require_leader()
-        return await self._etcd.publish({"action": "stop"})
+        generation = self._require_leader()
+        return await self._etcd.publish({"action": "stop"}, generation)
 
-    async def apply_playback(self, value, *, from_snapshot=False):
+    async def apply_playback(self, value, *, from_snapshot=False, revision=None):
         try:
             parsed = _parse_playback_command(value)
         except (ValueError, KeyError, TypeError, OverflowError) as exc:
@@ -151,9 +191,13 @@ class MusicSyncNode:
 
         if parsed[0] == "stop":
             await self.audio.stop_playback()
+            logging.info("Applied stop: etcd revision=%s", revision)
             return
 
-        _, track_name, start_at = parsed
+        _, track_name, start_at, generation = parsed
+        if generation != self.leader_generation:
+            logging.info("Skipping play from old leadership: etcd revision=%s", revision)
+            return
 
         if not self.clock.synced:
             await self._sync_clock(only_if_unsynced=True)
@@ -166,11 +210,12 @@ class MusicSyncNode:
             return
         try:
             await self.audio.schedule_play(track_name, local_deadline)
+            logging.info("Applied play: etcd revision=%s generation=%s", revision, generation)
         except (OSError, ValueError) as exc:
             logging.warning(f"Could not schedule etcd playback: {exc}")
 
     async def shutdown(self):
-        tasks = [task for task in (self._watch_task, self._clock_task) if task is not None]
+        tasks = [task for task in (self._watch_task, self._clock_task, self._election_task) if task is not None]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

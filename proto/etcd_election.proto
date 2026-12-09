@@ -1,0 +1,22 @@
+syntax = "proto3";
+package v3electionpb;
+
+// Wire-compatible subset of the etcd v3 Election API.
+service Election {
+  rpc Campaign(CampaignRequest) returns (CampaignResponse);
+}
+
+message CampaignRequest {
+  bytes name = 1;
+  int64 lease = 2;
+  bytes value = 3;
+}
+
+message CampaignResponse {
+  LeaderKey leader = 2;
+}
+
+message LeaderKey {
+  bytes key = 2;
+  int64 rev = 3;
+}
