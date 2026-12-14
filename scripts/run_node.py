@@ -148,10 +148,9 @@ class EtcdControl:
         local = next((member for member in members if peer_url in member["peerURLs"]), None)
         if local is None:
             raise RuntimeError(f"The local etcd peer {peer_url} is missing from the cluster.")
-        if not local.get("isLearner"):
-            return members
-        self.call(endpoint, "member", "promote", f"{local['ID']:x}")
-        return self.call(endpoint, "member", "list")["members"]
+        if local.get("isLearner"):
+            self.call(endpoint, "member", "promote", f"{local['ID']:x}")
+        return True
 
 
 def stop_process(process):

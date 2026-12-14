@@ -80,26 +80,33 @@ class EtcdPlayback:
             raise PermissionError("Playback leadership was lost.")
         return response.header.revision
 
+    async def _call_with_failover(self, start_index, call):
+        for offset in range(len(self._channels)):
+            idx = (start_index + offset) % len(self._channels)
+            try:
+                return idx, await call(self._channels[idx])
+            except grpc.aio.AioRpcError as exc:
+                if exc.code() != grpc.StatusCode.UNAVAILABLE or offset == len(self._channels) - 1:
+                    raise
+
     async def publish(self, command, generation):
         ownership = self._ownership
         if ownership is None or ownership.rev != generation:
             raise PermissionError("Playback leadership was lost.")
         start_index = self._ownership_index if self._ownership_index is not None else self._endpoint_index
         # A failed RPC can leave the outcome unknown. Avoid replaying an older intent.
-        for offset in range(len(self._channels)):
-            idx = (start_index + offset) % len(self._channels)
-            try:
-                revision = await self._guarded_put(self._channels[idx], ownership, self._key, command)
-                self._ownership_index = idx
-                return revision
-            except PermissionError:
-                if self._ownership is ownership:
-                    self._ownership = None
-                    self._ownership_index = None
-                raise
-            except grpc.aio.AioRpcError as exc:
-                if exc.code() != grpc.StatusCode.UNAVAILABLE or offset == len(self._channels) - 1:
-                    raise
+        try:
+            idx, revision = await self._call_with_failover(
+                start_index,
+                lambda channel: self._guarded_put(channel, ownership, self._key, command),
+            )
+            self._ownership_index = idx
+            return revision
+        except PermissionError:
+            if self._ownership is ownership:
+                self._ownership = None
+                self._ownership_index = None
+            raise
 
     async def _keep_alive(self, lease_id, ttl, start_index):
         idx = start_index
@@ -178,17 +185,16 @@ class EtcdPlayback:
                 await asyncio.gather(keeper, candidacy, return_exceptions=True)
             else:
                 await asyncio.gather(keeper, return_exceptions=True)
-            for offset in range(len(self._channels)):
-                ridx = (revoke_start + offset) % len(self._channels)
-                try:
-                    await rpc.LeaseStub(self._channels[ridx]).LeaseRevoke(
+            try:
+                await self._call_with_failover(
+                    revoke_start,
+                    lambda channel: rpc.LeaseStub(channel).LeaseRevoke(
                         pb.LeaseRevokeRequest(id=grant.id), timeout=ETCD_REVOKE_TIMEOUT,
-                    )
-                    break
-                except grpc.aio.AioRpcError as exc:
-                    if exc.code() != grpc.StatusCode.UNAVAILABLE:
-                        # If etcd is unreachable, the lease expires on its own.
-                        break
+                    ),
+                )
+            except grpc.aio.AioRpcError:
+                # If etcd is unreachable, the lease expires on its own.
+                pass
 
     async def campaign(self, node_id, address):
         idx = 0

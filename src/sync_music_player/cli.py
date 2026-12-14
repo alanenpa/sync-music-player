@@ -97,6 +97,23 @@ async def _handle_status(node):
         print(f"  - {peer_id}: {health}")
 
 
+def _print_tracks(tracks_dir, limit=None):
+    """Print available audio files in tracks_dir, optionally limited for play suggestions."""
+    tracks = list_tracks(tracks_dir)
+    if not tracks:
+        if limit is None:
+            print(f"No tracks found in '{tracks_dir}'.")
+        return
+    shown = tracks[:limit] if limit is not None else tracks
+    header = (
+        f"Available tracks (first {len(shown)} of {len(tracks)}):"
+        if limit is not None and len(tracks) > limit else "Available tracks:"
+    )
+    print(header)
+    for name in shown:
+        print(f"  - {name}")
+
+
 async def _handle_play(node, track_name):
     """Publish a play command to etcd and print the result."""
     try:
@@ -104,29 +121,14 @@ async def _handle_play(node, track_name):
         print(f"Play published to etcd at revision {revision}.")
     except FileNotFoundError as exc:
         print(f"Play failed: {exc}")
-        tracks = list_tracks(node.audio.tracks_dir)
-        if tracks:
-            shown = tracks[:MAX_TRACK_SUGGESTIONS]
-            header = (
-                f"Available tracks (first {len(shown)} of {len(tracks)}):"
-                if len(tracks) > MAX_TRACK_SUGGESTIONS else "Available tracks:"
-            )
-            print(header)
-            for name in shown:
-                print(f"  - {name}")
+        _print_tracks(node.audio.tracks_dir, limit=MAX_TRACK_SUGGESTIONS)
     except Exception as exc:
         print(f"Play failed: {exc}")
 
 
 async def _handle_tracks(node):
     """Print available audio files in the configured tracks directory."""
-    tracks = list_tracks(node.audio.tracks_dir)
-    if not tracks:
-        print(f"No tracks found in '{node.audio.tracks_dir}'.")
-        return
-    print("Available tracks:")
-    for name in tracks:
-        print(f"  - {name}")
+    _print_tracks(node.audio.tracks_dir)
 
 
 async def _handle_stop(node):

@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import grpc
 
-from sync_music_player.audio import AudioPlayer, resolve_track, validate_track_name
+from sync_music_player.audio import AudioPlayer, resolve_track, validate_name, validate_track_name
 from sync_music_player.clock import ClockSync
 from sync_music_player.config import DEFAULT_ETCD_KEY, DEFAULT_LEAD_TIME, DEFAULT_SYNC_INTERVAL
 from sync_music_player.etcd_playback import EtcdPlayback
@@ -42,12 +42,7 @@ class MusicSyncNode:
         no_audio=False, lead_time=DEFAULT_LEAD_TIME, etcd_key=DEFAULT_ETCD_KEY,
         sync_interval=DEFAULT_SYNC_INTERVAL, audio_latency_s=0.0,
     ):
-        if not isinstance(node_id, str):
-            raise ValueError("--id must be a non-blank name without path separators.")
-        clean_id = node_id.strip()
-        if not clean_id or "\0" in clean_id or "/" in clean_id or "\\" in clean_id or clean_id in (".", ".."):
-            raise ValueError("--id must be a non-blank name without path separators.")
-        self.node_id = clean_id
+        self.node_id = validate_name(node_id, "--id must be a non-blank name without path separators.")
         self.advertise_address = listen_address if advertise_address is None else advertise_address
         try:
             address = urlsplit(f"//{self.advertise_address}")
@@ -112,7 +107,7 @@ class MusicSyncNode:
 
     async def start(self):
         logging.info(
-            f"Starting node: id={self.node_id} role={self.role} "
+            f"Starting node: id={self.node_id} advertise={self.advertise_address} "
             f"etcd={self.etcd_endpoints} key={self.etcd_key}"
         )
         self.audio.setup_audio()
