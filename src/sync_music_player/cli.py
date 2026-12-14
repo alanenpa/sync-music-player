@@ -164,13 +164,8 @@ async def run(node):
             await node.shutdown()
 
 
-def _build_parser():
-    """Build and return the CLI argument parser."""
-    parser = ArgumentParser(prog="sync-music-player", description="Synchronized music player using etcd over gRPC.")
-    parser.add_argument("--id", required=True, help="Unique node ID (e.g., node-1).")
-    parser.add_argument("--listen", required=True, help="Listen address for direct clock sync and peer health checks.")
-    parser.add_argument("--advertise", help="Reachable player address to register in etcd (defaults to --listen).")
-    parser.add_argument("--etcd-endpoints", required=True, nargs="+", metavar="HOST:PORT", help="etcd v3 client endpoints.")
+def add_player_options(parser):
+    """Register shared player runtime options on an ArgumentParser."""
     parser.add_argument("--etcd-key", default=DEFAULT_ETCD_KEY, help="Shared etcd key for this playback group.")
     parser.add_argument("--no-audio", action="store_true", help="Disable pygame audio initialization.")
     parser.add_argument("--audio-latency-ms", type=float, default=0.0, help="Local audio output latency in milliseconds.")
@@ -182,6 +177,16 @@ def _build_parser():
         "--sync-interval", type=float, default=DEFAULT_SYNC_INTERVAL,
         help=f"Seconds between clock sync rounds (default: {DEFAULT_SYNC_INTERVAL:g}).",
     )
+
+
+def _build_parser():
+    """Build and return the CLI argument parser."""
+    parser = ArgumentParser(prog="sync-music-player", description="Synchronized music player using etcd over gRPC.")
+    parser.add_argument("--id", required=True, help="Unique node ID (e.g., node-1).")
+    parser.add_argument("--listen", required=True, help="Listen address for direct clock sync and peer health checks.")
+    parser.add_argument("--advertise", help="Reachable player address to register in etcd (defaults to --listen).")
+    parser.add_argument("--etcd-endpoints", required=True, nargs="+", metavar="HOST:PORT", help="etcd v3 client endpoints.")
+    add_player_options(parser)
     return parser
 
 

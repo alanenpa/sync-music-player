@@ -10,15 +10,15 @@ Each node runs a player and an etcd member. etcd replicates playback commands wi
 
 - **Shared playback state.** `play` and `stop` update `/sync-player/playback/current`. Every player watches that key and applies the latest instruction locally.
 - **Raft consensus.** The etcd members agree on the order of writes. With three members, two are enough to commit a write. A commit confirms that the instruction was stored, while each player handles its own audio output.
-- **Playback leader fault tolerance.** Players elect a playback leader using an [etcd lease](https://etcd.io/docs/v3.6/learning/api/#lease-api). Every playback write checks that the publisher still owns leadership. If the leader goes offline, another player takes over and followers sync their clocks to it. The playback leader and etcd's internal Raft leader are elected separately.
+- **Playback leader fault tolerance.** Players elect a playback leader using an [etcd lease](https://etcd.io/docs/v3.7/learning/api/#lease-api). Every playback write checks that the publisher still owns leadership. If the leader goes offline, another player takes over and followers sync their clocks to it. The playback leader and etcd's internal Raft leader are elected separately.
 
 ## Setup
 
-Install [etcd and etcdctl](https://etcd.io/docs/v3.6/install/), then run `uv sync` in the project directory. Make sure the same files are available in `tracks/` on each machine.
+Install [etcd and etcdctl](https://etcd.io/docs/v3.7/install/), then run `uv sync` in the project directory. Make sure the same files are available in `tracks/` on each machine.
 
 ## Run locally
 
-For local testing, use the default settings in `cluster.toml`. From the project directory, run one command per terminal, starting with `node-1`. The launcher starts etcd for you. Add `--no-audio` for a silent test.
+For local testing, use the default settings in `cluster.toml`. From the project directory, run one command per terminal, starting with `node-1`. The launcher starts etcd for you. Add `--no-audio` for a silent test. Player options (`--audio-latency-ms`, `--lead-time`, `--sync-interval`, and `--etcd-key`) can also be passed to `scripts/run_node.py`.
 
 ```bash
 # Terminal 1
@@ -37,12 +37,12 @@ Type `status` to find the playback leader. On that node, type `play blinkmoth.mp
 
 ## Run on separate machines
 
-1. On every machine, set `seed_endpoint` in `cluster.toml` to the initial node's LAN IP address and etcd port, for example `192.168.1.10:2379`.
+1. Copy the same `cluster.toml` (`seed_id`, `seed_endpoint`, `cluster_token`) to every machine, and set `seed_endpoint` to the initial node's LAN IP address and etcd port, for example `192.168.1.10:2379`.
 2. Each node uses three TCP ports. Allow them between the machines on a trusted network:
    - `2379` for etcd client traffic, including joins and playback updates.
    - `2380` for Raft elections and replication between etcd members.
    - `6000` for direct player gRPC calls, including clock sync and health checks.
-3. Start the initial node first. On each machine, run `uv run python scripts/run_node.py --id node-1`, replacing `node-1` with that machine's ID.
+3. Start the initial node first. On each machine, run `uv run python scripts/run_node.py --id node-1`, replacing `node-1` with a unique `--id` for that machine (add `--host HOST` to override the advertised IP if a host has multiple interfaces or a VPN).
 
 New nodes join automatically as learners (non-voting members) and become voters once they catch up with the Raft log. If the seed (the initial node) is offline, a new machine can use `--join HOST:PORT` to contact another voter.
 
@@ -58,8 +58,7 @@ uv run python scripts/run_node.py --id node-1 --fresh
 
 Wait for its prompt, then use the normal terminal 2 and 3 commands. They pick up the new data root automatically in the same project checkout. Later restarts use it too. Pass `--data-root PATH` if you want to open a different saved demo explicitly.
 
-The previous demo's etcd files (playback state, Raft log, and membership) stay in their original directory. If a port is occupied, stop the old process using it or choose a free port. Check `logs/etcd-<node-id>.log` if startup stalls.
-
+The previous demo's etcd files (playback state, Raft log, and membership) stay in their original directory. If a port is occupied, stop the old process using it or choose a free port. Check `logs/etcd-<node-id>.log` and `logs/<node-id>.log` if startup or playback stalls.
 
 ## Try failover
 

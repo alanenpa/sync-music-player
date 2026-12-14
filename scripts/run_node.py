@@ -15,6 +15,7 @@ import tempfile
 import time
 import tomllib
 
+from sync_music_player.cli import add_player_options
 from sync_music_player.config import (
     DEFAULT_ETCD_CLIENT_PORT,
     DEFAULT_ETCD_PEER_PORT,
@@ -22,6 +23,7 @@ from sync_music_player.config import (
     DEFAULT_PLAYER_PORT,
     LAUNCHER_STARTUP_TIMEOUT,
 )
+from sync_music_player.node import _check_finite
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -195,6 +197,11 @@ def _load_cluster_args(args):
     local_demo = is_loopback(seed_host) and is_loopback(host)
     if args.fresh and not (bootstrap and local_demo):
         raise ValueError("--fresh is for the seed of a local loopback demo.")
+    if not isinstance(args.etcd_key, str) or not args.etcd_key.strip():
+        raise ValueError("--etcd-key must not be blank.")
+    _check_finite(args.lead_time, "--lead-time")
+    _check_finite(args.sync_interval, "--sync-interval")
+    _check_finite(args.audio_latency_ms, "--audio-latency-ms", allow_zero=True)
     cluster_config = {"seed_id": config["seed_id"], "seed_endpoint": seed, "cluster_token": token}
     return endpoint, bootstrap, client, peer, player_address, local_demo, token, cluster_config
 def main():
@@ -212,7 +219,7 @@ def main():
     data = parser.add_mutually_exclusive_group()
     data.add_argument("--data-root", type=Path, help="Override the saved local demo or default data directory.")
     data.add_argument("--fresh", action="store_true", help="Create a new local demo data directory on the seed.")
-    parser.add_argument("--no-audio", action="store_true")
+    add_player_options(parser)
     args = parser.parse_args()
     try:
         endpoint, bootstrap, client, peer, player_address, local_demo, token, cluster_config = _load_cluster_args(args)
@@ -317,6 +324,10 @@ def main():
         player_cmd = [
             sys.executable, "-c", "from sync_music_player.cli import main; main()",
             "--id", args.id, "--listen", player_address, "--etcd-endpoints", *endpoints,
+            "--etcd-key", args.etcd_key,
+            "--audio-latency-ms", str(args.audio_latency_ms),
+            "--lead-time", str(args.lead_time),
+            "--sync-interval", str(args.sync_interval),
         ]
         if args.no_audio:
             player_cmd.append("--no-audio")
