@@ -32,11 +32,10 @@ class ClockSync:
 
     @property
     def synced(self):
-        if self._is_reference:
-            return True
-        if self.last_sync_s is None:
-            return False
-        return (time.monotonic() - self.last_sync_s) <= self._max_age_s
+        return (
+            self._is_reference
+            or (self.last_sync_s is not None and (time.monotonic() - self.last_sync_s) <= self._max_age_s)
+        )
 
     @property
     def error_bound_s(self):
@@ -74,13 +73,8 @@ class ClockSync:
 
         # Select the sample with the smallest estimated error, including drift.
         now = time.monotonic()
-
-        def score(sample):
-            t, rtt, _ = sample
-            return rtt / 2.0 + CLOCK_DRIFT_PPM * (now - t)
         fresh = [s for s in self._window if now - s[0] <= self._max_age_s] or [best]
-        sample = min(fresh, key=score)
-        sample_time, rtt, offset = sample
+        sample_time, rtt, offset = min(fresh, key=lambda s: s[1] / 2.0 + CLOCK_DRIFT_PPM * (now - s[0]))
 
         self.offset_s = offset
         self.last_rtt_s = rtt

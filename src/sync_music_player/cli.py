@@ -1,6 +1,6 @@
 from argparse import ArgumentParser
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import logging
 import signal
 import sys
@@ -50,9 +50,7 @@ async def _wait_or_stop(awaitable, stop_event):
     for pending_task in pending:
         pending_task.cancel()
     await asyncio.gather(*pending, return_exceptions=True)
-    if task in done:
-        return True, task.result()
-    return False, None
+    return (True, task.result()) if task in done else (False, None)
 
 
 @contextmanager
@@ -61,11 +59,9 @@ def _shutdown_signals(loop):
     stop_event = asyncio.Event()
     registered = []
     for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
+        with suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop_event.set)
             registered.append(sig)
-        except NotImplementedError:
-            pass
     try:
         yield stop_event
     finally:
@@ -114,30 +110,15 @@ def _print_tracks(tracks_dir, limit=None):
         print(f"  - {name}")
 
 
-async def _handle_play(node, track_name):
-    """Publish a play command to etcd and print the result."""
+async def _publish_command(node, label, call):
+    """Publish a playback command to etcd and print the outcome."""
     try:
-        revision = await node.publish_play(track_name)
-        print(f"Play published to etcd at revision {revision}.")
+        print(f"{label} published to etcd at revision {await call()}.")
     except FileNotFoundError as exc:
-        print(f"Play failed: {exc}")
+        print(f"{label} failed: {exc}")
         _print_tracks(node.audio.tracks_dir, limit=MAX_TRACK_SUGGESTIONS)
     except Exception as exc:
-        print(f"Play failed: {exc}")
-
-
-async def _handle_tracks(node):
-    """Print available audio files in the configured tracks directory."""
-    _print_tracks(node.audio.tracks_dir)
-
-
-async def _handle_stop(node):
-    """Publish a stop command to etcd and print the result."""
-    try:
-        revision = await node.publish_stop()
-        print(f"Stop published to etcd at revision {revision}.")
-    except Exception as exc:
-        print(f"Stop failed: {exc}")
+        print(f"{label} failed: {exc}")
 
 
 async def run(node):
@@ -172,11 +153,11 @@ async def run(node):
                     case ["status"]:
                         await _handle_status(node)
                     case ["tracks"]:
-                        await _handle_tracks(node)
+                        _print_tracks(node.audio.tracks_dir)
                     case ["play", track_name]:
-                        await _handle_play(node, track_name)
+                        await _publish_command(node, "Play", lambda: node.publish_play(track_name))
                     case ["stop"]:
-                        await _handle_stop(node)
+                        await _publish_command(node, "Stop", node.publish_stop)
                     case _:
                         print(commands)
         finally:

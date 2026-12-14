@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import suppress
 import json
 import logging
 import math
@@ -12,6 +13,12 @@ from sync_music_player.clock import ClockSync
 from sync_music_player.config import DEFAULT_ETCD_KEY, DEFAULT_LEAD_TIME, DEFAULT_SYNC_INTERVAL
 from sync_music_player.etcd_playback import EtcdPlayback
 from sync_music_player.rpc import RpcClient, RpcServer
+
+
+def _check_finite(value, flag, *, allow_zero=False):
+    if not math.isfinite(value) or (value < 0 if allow_zero else value <= 0):
+        raise ValueError(f"{flag} must be {'non-negative' if allow_zero else 'positive'} and finite.")
+    return value
 
 
 def _parse_playback_command(value):
@@ -62,16 +69,13 @@ class MusicSyncNode:
         if not isinstance(etcd_key, str) or not etcd_key.strip():
             raise ValueError("--etcd-key must not be blank.")
         self.etcd_key = etcd_key
-        if not math.isfinite(lead_time) or lead_time <= 0:
-            raise ValueError("--lead-time must be positive and finite.")
-        if not math.isfinite(sync_interval) or sync_interval <= 0:
-            raise ValueError("--sync-interval must be positive and finite.")
-        if not math.isfinite(audio_latency_s) or audio_latency_s < 0:
-            raise ValueError("--audio-latency-ms must be non-negative and finite.")
-        self.lead_time = lead_time
-        self.sync_interval = sync_interval
+        self.lead_time = _check_finite(lead_time, "--lead-time")
+        self.sync_interval = _check_finite(sync_interval, "--sync-interval")
         self.clock = ClockSync(sync_interval=sync_interval)
-        self.audio = AudioPlayer(no_audio=no_audio, output_latency_s=audio_latency_s)
+        self.audio = AudioPlayer(
+            no_audio=no_audio,
+            output_latency_s=_check_finite(audio_latency_s, "--audio-latency-ms", allow_zero=True),
+        )
         self._peer_client = RpcClient()
         self._peer_server = RpcServer(self.node_id, listen_address, lambda: self.watching_endpoint is not None)
         self._etcd = None
@@ -161,10 +165,8 @@ class MusicSyncNode:
                 await self._sync_clock()
             except Exception as exc:
                 logging.exception(f"Unexpected error in clock sync loop: {exc}")
-            try:
+            with suppress(TimeoutError):
                 await asyncio.wait_for(self._leader_changed.wait(), self.sync_interval)
-            except TimeoutError:
-                pass
 
     async def check_peers(self):
         async def check(peer_id, address):
@@ -177,8 +179,7 @@ class MusicSyncNode:
             state = "watching etcd" if response.healthy else "connecting to etcd"
             return peer_id, f"reachable, {state} ({rtt_ms:.1f} ms)"
 
-        results = await asyncio.gather(*(check(peer_id, address) for peer_id, address in self.peers.items()))
-        return dict(results)
+        return dict(await asyncio.gather(*(check(pid, addr) for pid, addr in self.peers.items())))
 
     def _require_leader(self):
         if self.role != "leader":

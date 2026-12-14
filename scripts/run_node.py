@@ -1,6 +1,7 @@
 """Start a player and its etcd voter using a shared seed configuration."""
 
 import argparse
+from contextlib import suppress
 from ipaddress import ip_address
 import json
 from pathlib import Path
@@ -49,10 +50,9 @@ def is_loopback(host):
 def is_wildcard(host):
     if host == "*":
         return True
-    try:
+    with suppress(ValueError):
         return ip_address(host).is_unspecified
-    except ValueError:
-        return False
+    return False
 
 
 def active_data_root(base, marker, cluster):
@@ -163,6 +163,40 @@ def stop_process(process):
             process.wait()
 
 
+def _load_cluster_args(args):
+    with args.config.open("rb") as file:
+        config = tomllib.load(file)
+    for node_id in (args.id, config["seed_id"]):
+        if not isinstance(node_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", node_id):
+            raise ValueError(f"Invalid node ID: {node_id!r}.")
+    seed = config["seed_endpoint"]
+    seed_host, seed_port = parse_address(seed)
+    endpoint = args.join or seed
+    parse_address(endpoint)
+    token = config["cluster_token"]
+    if not isinstance(token, str) or not token.strip():
+        raise ValueError("cluster_token must be a non-empty string.")
+    bootstrap = args.id == config["seed_id"] and args.join is None
+    host = args.host or (seed_host if bootstrap else routed_address(endpoint))
+    if is_wildcard(host):
+        raise ValueError("Use a reachable IPv4 address or host name, not a wildcard address.")
+    client_port = args.client_port if args.client_port is not None else (
+        seed_port if bootstrap else DEFAULT_ETCD_CLIENT_PORT
+    )
+    if bootstrap and (host != seed_host or client_port != seed_port):
+        raise ValueError("The seed's advertised host and client port must match seed_endpoint.")
+    client, peer, player_address = (
+        f"{host}:{port}" for port in (client_port, args.peer_port, args.player_port)
+    )
+    for address in (client, peer, player_address):
+        parse_address(address)
+    if len({client, peer, player_address}) != 3:
+        raise ValueError("The client, peer, and player ports must be different.")
+    local_demo = is_loopback(seed_host) and is_loopback(host)
+    if args.fresh and not (bootstrap and local_demo):
+        raise ValueError("--fresh is for the seed of a local loopback demo.")
+    cluster_config = {"seed_id": config["seed_id"], "seed_endpoint": seed, "cluster_token": token}
+    return endpoint, bootstrap, client, peer, player_address, local_demo, token, cluster_config
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "cluster.toml")
@@ -181,37 +215,7 @@ def main():
     parser.add_argument("--no-audio", action="store_true")
     args = parser.parse_args()
     try:
-        with args.config.open("rb") as file:
-            config = tomllib.load(file)
-        for node_id in (args.id, config["seed_id"]):
-            if not isinstance(node_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", node_id):
-                raise ValueError(f"Invalid node ID: {node_id!r}.")
-        seed = config["seed_endpoint"]
-        seed_host, seed_port = parse_address(seed)
-        endpoint = args.join or seed
-        parse_address(endpoint)
-        token = config["cluster_token"]
-        if not isinstance(token, str) or not token.strip():
-            raise ValueError("cluster_token must be a non-empty string.")
-        bootstrap = args.id == config["seed_id"] and args.join is None
-        host = args.host or (seed_host if bootstrap else routed_address(endpoint))
-        if is_wildcard(host):
-            raise ValueError("Use a reachable IPv4 address or host name, not a wildcard address.")
-        client_port = args.client_port
-        if client_port is None:
-            client_port = seed_port if bootstrap else DEFAULT_ETCD_CLIENT_PORT
-        if bootstrap and (host != seed_host or client_port != seed_port):
-            raise ValueError("The seed's advertised host and client port must match seed_endpoint.")
-        client, peer, player_address = (
-            f"{host}:{port}" for port in (client_port, args.peer_port, args.player_port)
-        )
-        for address in (client, peer, player_address):
-            parse_address(address)
-        if len({client, peer, player_address}) != 3:
-            raise ValueError("The client, peer, and player ports must be different.")
-        local_demo = is_loopback(seed_host) and is_loopback(host)
-        if args.fresh and not (bootstrap and local_demo):
-            raise ValueError("--fresh is for the seed of a local loopback demo.")
+        endpoint, bootstrap, client, peer, player_address, local_demo, token, cluster_config = _load_cluster_args(args)
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
         parser.error(f"Invalid cluster configuration: {exc}")
 
@@ -221,7 +225,6 @@ def main():
     control = EtcdControl(etcdctl)
     base = ROOT / ".etcd-data"
     marker = base / ".active-demo"
-    cluster_config = {"seed_id": config["seed_id"], "seed_endpoint": seed, "cluster_token": token}
     peer_url, client_url = f"http://{peer}", f"http://{client}"
 
     def interrupt(_signum, _frame):
@@ -330,10 +333,8 @@ def main():
         stop_process(player)
         stop_process(member)
         if added_learner and not promoted and expected_member is not None:
-            try:
+            with suppress(MembershipError, subprocess.TimeoutExpired, OSError):
                 control.remove_member(endpoint, expected_member)
-            except (MembershipError, subprocess.TimeoutExpired, OSError):
-                pass
             if not had_wal and data_dir is not None and data_dir.exists():
                 shutil.rmtree(data_dir, ignore_errors=True)
 

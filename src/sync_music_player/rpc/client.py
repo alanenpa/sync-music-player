@@ -19,17 +19,14 @@ class RpcClient:
             self._channels[peer_address] = channel
         return node_pb2_grpc.NodeServiceStub(channel)
 
-    async def _drop_channel(self, peer_address):
-        channel = self._channels.pop(peer_address, None)
-        if channel is not None:
-            await channel.close()
-
     async def _call(self, peer_address, awaitable):
         try:
             return await awaitable
         except grpc.aio.AioRpcError as exc:
             if exc.code() == grpc.StatusCode.UNAVAILABLE:
-                await self._drop_channel(peer_address)
+                channel = self._channels.pop(peer_address, None)
+                if channel is not None:
+                    await channel.close()
             raise
 
     async def ping(self, peer_id, peer_address, sender_id):

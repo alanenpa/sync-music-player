@@ -179,12 +179,10 @@ class EtcdPlayback:
             revoke_start = self._ownership_index if self._ownership_index is not None else idx
             self._ownership = None
             self._ownership_index = None
-            keeper.cancel()
-            if candidacy is not None:
-                candidacy.cancel()
-                await asyncio.gather(keeper, candidacy, return_exceptions=True)
-            else:
-                await asyncio.gather(keeper, return_exceptions=True)
+            tasks = [task for task in (keeper, candidacy) if task is not None]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             try:
                 await self._call_with_failover(
                     revoke_start,
