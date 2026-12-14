@@ -84,6 +84,7 @@ class MusicSyncNode:
         self._election_task = None
         self._clock_sync_lock = asyncio.Lock()
         self._leader_changed = asyncio.Event()
+        self._failover_started_s = None
 
     @property
     def watching_endpoint(self):
@@ -135,6 +136,7 @@ class MusicSyncNode:
 
         if (leader_id, generation) == (self.leader_id, self.leader_generation):
             return
+        prev_leader = self.leader_id
         self.leader_id, self.leader_generation = leader_id, generation
         owns_leadership = (
             leader_id == self.node_id
@@ -144,6 +146,21 @@ class MusicSyncNode:
         self.clock = ClockSync(is_reference=owns_leadership, sync_interval=self.sync_interval)
         self._leader_changed.set()
         logging.info("Playback leader: node=%s generation=%s", leader_id, generation)
+        if prev_leader is not None and leader_id is None:
+            self._failover_started_s = time.monotonic()
+        elif leader_id is not None and self._failover_started_s is not None:
+            election_ms = (time.monotonic() - self._failover_started_s) * 1000
+            if owns_leadership:
+                logging.info(
+                    "Failover complete: new_leader=%s generation=%s election_ms=%.1f",
+                    leader_id, generation, election_ms,
+                )
+                self._failover_started_s = None
+            else:
+                logging.info(
+                    "Failover leader elected: new_leader=%s generation=%s election_ms=%.1f",
+                    leader_id, generation, election_ms,
+                )
         # Already-playing audio can continue; an old clock cannot schedule a new start.
         await self.audio.cancel_pending_play()
 
@@ -157,6 +174,13 @@ class MusicSyncNode:
                 logging.warning("No discovered address for playback leader %s", leader_id)
                 return
             await clock.sync(self._peer_client, leader_id, address, self.node_id)
+            if self._failover_started_s is not None and clock.synced and self.leader_id == leader_id:
+                total_ms = (time.monotonic() - self._failover_started_s) * 1000
+                logging.info(
+                    "Failover complete: new_leader=%s generation=%s total_ms=%.1f",
+                    leader_id, self.leader_generation, total_ms,
+                )
+                self._failover_started_s = None
 
     async def _sync_time_to_leader_loop(self):
         while True:
@@ -191,16 +215,28 @@ class MusicSyncNode:
     async def publish_play(self, track_name):
         generation = self._require_leader()
         resolved = resolve_track(track_name, self.audio.tracks_dir)
-        return await self._etcd.publish({
+        started = time.monotonic()
+        revision = await self._etcd.publish({
             "action": "play",
             "track_path": resolved.name,
             "start_at_leader_monotonic": self.clock.leader_now() + self.lead_time,
             "generation": generation,
         }, generation)
+        logging.info(
+            "Published play: track=%s etcd revision=%s generation=%s publish_ms=%.1f",
+            resolved.name, revision, generation, (time.monotonic() - started) * 1000,
+        )
+        return revision
 
     async def publish_stop(self):
         generation = self._require_leader()
-        return await self._etcd.publish({"action": "stop"}, generation)
+        started = time.monotonic()
+        revision = await self._etcd.publish({"action": "stop"}, generation)
+        logging.info(
+            "Published stop: etcd revision=%s generation=%s publish_ms=%.1f",
+            revision, generation, (time.monotonic() - started) * 1000,
+        )
+        return revision
 
     async def apply_playback(self, value, *, from_snapshot=False, revision=None):
         try:
