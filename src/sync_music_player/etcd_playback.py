@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import time
 
 import grpc
 
@@ -105,21 +106,36 @@ class EtcdPlayback:
                 if exc.code() != grpc.StatusCode.UNAVAILABLE or offset == len(self._channels) - 1:
                     raise
 
-    async def _keep_alive(self, leases, lease_id, ttl):
-        stream = leases.LeaseKeepAlive()
+    async def _keep_alive(self, lease_id, ttl, start_index):
+        idx = start_index
+        deadline = time.monotonic() + ttl
+        stream = None
         try:
-            while not stream.done():
-                await asyncio.wait_for(
-                    stream.write(pb.LeaseKeepAliveRequest(id=lease_id)), timeout=ttl / 3,
-                )
-                response = await asyncio.wait_for(stream.read(), timeout=ttl / 3)
-                if response is grpc.aio.EOF or response.ttl <= 0:
-                    return
-                await asyncio.sleep(response.ttl / 3)
-        except asyncio.InvalidStateError:
-            return
+            while time.monotonic() < deadline:
+                if stream is None or stream.done():
+                    stream = rpc.LeaseStub(self._channels[idx]).LeaseKeepAlive()
+                try:
+                    step_timeout = min(ttl / 3, max(deadline - time.monotonic(), 0.2))
+                    await asyncio.wait_for(
+                        stream.write(pb.LeaseKeepAliveRequest(id=lease_id)), timeout=step_timeout,
+                    )
+                    response = await asyncio.wait_for(stream.read(), timeout=step_timeout)
+                    if response is grpc.aio.EOF:
+                        raise EOFError("etcd keepalive stream closed")
+                    if response.ttl <= 0:
+                        return
+                    deadline = time.monotonic() + response.ttl
+                    if self._ownership is not None:
+                        self._ownership_index = idx
+                    await asyncio.sleep(response.ttl / 3)
+                except (grpc.aio.AioRpcError, TimeoutError, asyncio.InvalidStateError, EOFError):
+                    stream.cancel()
+                    stream = None
+                    idx = (idx + 1) % len(self._channels)
+                    await asyncio.sleep(0.2)
         finally:
-            stream.cancel()
+            if stream is not None:
+                stream.cancel()
 
     async def _campaign(self, idx, node_id, address):
         channel = self._channels[idx]
@@ -127,7 +143,7 @@ class EtcdPlayback:
         grant = await leases.LeaseGrant(pb.LeaseGrantRequest(ttl=LEASE_TTL), timeout=3)
         if grant.id == 0 or grant.ttl <= 0:
             raise RuntimeError("etcd did not grant an election lease")
-        keeper = asyncio.create_task(self._keep_alive(leases, grant.id, grant.ttl))
+        keeper = asyncio.create_task(self._keep_alive(grant.id, grant.ttl, idx))
         candidacy = None
         try:
             registration = self._players_prefix + node_id.encode()
@@ -158,6 +174,7 @@ class EtcdPlayback:
             )
             await keeper
         finally:
+            revoke_start = self._ownership_index if self._ownership_index is not None else idx
             self._ownership = None
             self._ownership_index = None
             keeper.cancel()
@@ -166,11 +183,17 @@ class EtcdPlayback:
                 await asyncio.gather(keeper, candidacy, return_exceptions=True)
             else:
                 await asyncio.gather(keeper, return_exceptions=True)
-            try:
-                await leases.LeaseRevoke(pb.LeaseRevokeRequest(id=grant.id), timeout=1)
-            except grpc.aio.AioRpcError:
-                # If etcd is unreachable, the lease expires on its own.
-                pass
+            for offset in range(len(self._channels)):
+                ridx = (revoke_start + offset) % len(self._channels)
+                try:
+                    await rpc.LeaseStub(self._channels[ridx]).LeaseRevoke(
+                        pb.LeaseRevokeRequest(id=grant.id), timeout=1,
+                    )
+                    break
+                except grpc.aio.AioRpcError as exc:
+                    if exc.code() != grpc.StatusCode.UNAVAILABLE:
+                        # If etcd is unreachable, the lease expires on its own.
+                        break
 
     async def campaign(self, node_id, address):
         idx = 0
