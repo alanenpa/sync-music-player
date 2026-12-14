@@ -75,7 +75,7 @@ class EtcdPlayback:
     async def _keep_alive(self, leases, lease_id, ttl):
         stream = leases.LeaseKeepAlive()
         try:
-            while True:
+            while not stream.done():
                 await asyncio.wait_for(
                     stream.write(pb.LeaseKeepAliveRequest(id=lease_id)), timeout=ttl / 3,
                 )
@@ -83,6 +83,8 @@ class EtcdPlayback:
                 if response is grpc.aio.EOF or response.ttl <= 0:
                     return
                 await asyncio.sleep(response.ttl / 3)
+        except asyncio.InvalidStateError:
+            return
         finally:
             stream.cancel()
 
@@ -136,8 +138,12 @@ class EtcdPlayback:
         while True:
             try:
                 await self._campaign(self._channels[idx], node_id, address)
-            except (grpc.aio.AioRpcError, TimeoutError, PermissionError, RuntimeError) as exc:
+            except asyncio.CancelledError:
+                raise
+            except (grpc.aio.AioRpcError, TimeoutError, PermissionError, RuntimeError, asyncio.InvalidStateError) as exc:
                 logging.warning("etcd election session ended: %s", exc)
+            except Exception as exc:
+                logging.exception("Unexpected error in etcd election loop: %s", exc)
             idx = (idx + 1) % len(self._channels)
             await asyncio.sleep(1)
 
