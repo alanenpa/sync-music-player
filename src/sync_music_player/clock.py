@@ -4,7 +4,7 @@ import time
 from collections import deque
 
 DRIFT_PPM = 50e-6
-DEFAULT_SYNC_INTERVAL = 30.0
+DEFAULT_SYNC_INTERVAL = 5.0
 
 
 class ClockSync:

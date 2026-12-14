@@ -188,7 +188,7 @@ def _build_parser():
     parser.add_argument("--audio-latency-ms", type=float, default=0.0, help="Local audio output latency in milliseconds.")
     parser.add_argument("--lead-time", type=float, default=DEFAULT_LEAD_TIME, help="Seconds before playback starts (default: 5).")
     parser.add_argument("--sync-interval", type=float, default=DEFAULT_SYNC_INTERVAL,
-                        help="Seconds between clock sync rounds (default: 30).")
+                        help="Seconds between clock sync rounds (default: 5).")
     return parser
 
 
