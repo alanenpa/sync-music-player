@@ -40,6 +40,15 @@ def is_loopback(host):
         return host.lower() == "localhost"
 
 
+def is_wildcard(host):
+    if host == "*":
+        return True
+    try:
+        return ip_address(host).is_unspecified
+    except ValueError:
+        return False
+
+
 def active_data_root(base, marker, cluster):
     if marker.is_file():
         selection = json.loads(marker.read_text())
@@ -100,7 +109,10 @@ class EtcdControl:
         raise RuntimeError(f"etcd membership operation timed out via {endpoint}{detail}.")
 
     def join(self, endpoint, node_id, peer_url):
+        attempted_add = False
+
         def find_or_add():
+            nonlocal attempted_add
             snapshot = self.call(endpoint, "member", "list")
             members = snapshot["members"]
             for member in members:
@@ -109,17 +121,21 @@ class EtcdControl:
                         raise RuntimeError(f"{peer_url} already belongs to {member['name']!r}.")
                     if not member.get("isLearner"):
                         raise RuntimeError("This address already belongs to a voter. Restart it with its saved data.")
-                    return snapshot["header"]["cluster_id"], member["ID"], members
+                    return snapshot["header"]["cluster_id"], member["ID"], members, attempted_add
                 if member.get("name") == node_id:
                     raise RuntimeError(f"{node_id!r} already has a different etcd peer address.")
             if any(member.get("isLearner") for member in members):
                 return None
             print(f"Registering {node_id} as a learner via {endpoint}...", flush=True)
             # If add times out, the next iteration checks membership before trying again.
+            attempted_add = True
             response = self.call(endpoint, "member", "add", node_id, "--learner", f"--peer-urls={peer_url}")
-            return response["header"]["cluster_id"], response["member"]["ID"], response["members"]
+            return response["header"]["cluster_id"], response["member"]["ID"], response["members"], True
 
         return self.wait_for(endpoint, find_or_add)
+
+    def remove_member(self, endpoint, member_id):
+        self.call(endpoint, "member", "remove", f"{member_id:x}")
 
     def promote_local(self, endpoint, peer_url):
         members = self.call(endpoint, "member", "list")["members"]
@@ -171,6 +187,8 @@ def main():
             raise ValueError("cluster_token must be a non-empty string.")
         bootstrap = args.id == config["seed_id"] and args.join is None
         host = args.host or (seed_host if bootstrap else routed_address(endpoint))
+        if is_wildcard(host):
+            raise ValueError("Use a reachable IPv4 address or host name, not a wildcard address.")
         client_port = args.client_port
         if client_port is None:
             client_port = seed_port if bootstrap else 2379
@@ -202,7 +220,8 @@ def main():
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, interrupt)
-    member = player = None
+    member = player = data_dir = expected_member = None
+    had_wal = added_learner = promoted = False
     log_path = ROOT / "logs" / f"etcd-{args.id}.log"
     log_path.parent.mkdir(exist_ok=True)
     try:
@@ -218,14 +237,15 @@ def main():
         else:
             data_root = base
         data_dir = data_root / args.id
+        had_wal = (data_dir / "member" / "wal").is_dir()
         boot_marker = data_root / f".{args.id}.bootstrapped"
         member_cmd = [
             etcd, "--name", args.id, "--data-dir", str(data_dir),
             "--listen-client-urls", client_url, "--advertise-client-urls", client_url,
             "--listen-peer-urls", peer_url, "--initial-advertise-peer-urls", peer_url,
         ]
-        expected_cluster = expected_member = None
-        if not (data_dir / "member" / "wal").is_dir():
+        expected_cluster = None
+        if not had_wal:
             if bootstrap:
                 if boot_marker.exists():
                     raise RuntimeError(f"This seed was already started; restore its data at {data_dir}.")
@@ -235,9 +255,9 @@ def main():
                 if client == endpoint:
                     raise RuntimeError("The joining member needs a client address different from its seed.")
                 print(f"Looking for the existing cluster via {endpoint}...", flush=True)
-                expected_cluster, expected_member, entries = control.join(endpoint, args.id, peer_url)
+                expected_cluster, expected_member, entries, added_learner = control.join(endpoint, args.id, peer_url)
                 cluster = ",".join(
-                    f"{args.id if entry['ID'] == expected_member else entry['name']}={url}"
+                    f"{args.id if entry['ID'] == expected_member else entry.get('name', '')}={url}"
                     for entry in entries for url in entry["peerURLs"]
                 )
                 initial_state = "existing"
@@ -263,6 +283,7 @@ def main():
                 return control.promote_local(endpoint, peer_url)
 
         control.wait_for(endpoint, finish_join, process=member)
+        promoted = True
         members = control.wait_for(client, lambda: control.call(client, "member", "list")["members"],
                                    process=member)
         if bootstrap:
@@ -294,6 +315,13 @@ def main():
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         stop_process(player)
         stop_process(member)
+        if added_learner and not promoted and expected_member is not None:
+            try:
+                control.remove_member(endpoint, expected_member)
+            except (MembershipError, subprocess.TimeoutExpired, OSError):
+                pass
+            if not had_wal and data_dir is not None and data_dir.exists():
+                shutil.rmtree(data_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
