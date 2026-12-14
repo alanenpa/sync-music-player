@@ -93,6 +93,10 @@ class MusicSyncNode:
         return self._etcd.watching_endpoint if self._etcd is not None else None
 
     @property
+    def registration_conflict(self):
+        return bool(self._etcd and self._etcd.registration_conflict)
+
+    @property
     def peers(self):
         if self._etcd is None:
             return {}
@@ -135,7 +139,12 @@ class MusicSyncNode:
         if (leader_id, generation) == (self.leader_id, self.leader_generation):
             return
         self.leader_id, self.leader_generation = leader_id, generation
-        self.clock = ClockSync(is_reference=(leader_id == self.node_id), sync_interval=self.sync_interval)
+        owns_leadership = (
+            leader_id == self.node_id
+            and self._etcd is not None
+            and generation == self._etcd.leadership_generation
+        )
+        self.clock = ClockSync(is_reference=owns_leadership, sync_interval=self.sync_interval)
         self._leader_changed.set()
         logging.info("Playback leader: node=%s generation=%s", leader_id, generation)
         # Already-playing audio can continue; an old clock cannot schedule a new start.

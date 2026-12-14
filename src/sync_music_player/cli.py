@@ -76,6 +76,8 @@ async def _handle_status(node):
     watch = f"watching via {endpoint}" if endpoint else "connecting"
     print(f"Node '{node.node_id}' | role={node.role} | etcd {watch} | key={node.etcd_key}")
     print(f"  Playback leader: {node.leader_id or 'electing'} (generation: {node.leader_generation or '-'})")
+    if node.registration_conflict:
+        print(f"  Warning: node ID '{node.node_id}' is already registered by another live player.")
     if node.role == "follower":
         if node.clock.last_sync_s is None:
             print(f"  Clock: waiting for a successful ping to {node.leader_id}")

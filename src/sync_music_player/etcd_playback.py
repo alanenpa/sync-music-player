@@ -31,6 +31,7 @@ class EtcdPlayback:
         self._ownership = None
         self._ownership_index = None
         self.players = {}
+        self.registration_conflict = False
 
     @staticmethod
     def _make_channel(endpoint):
@@ -134,7 +135,9 @@ class EtcdPlayback:
                 channel, registration, 0, registration, address, lease=grant.id,
             )
             if not result.succeeded:
+                self.registration_conflict = True
                 raise PermissionError(f"Player ID {node_id!r} is already registered.")
+            self.registration_conflict = False
             candidacy = asyncio.ensure_future(election_rpc.ElectionStub(channel).Campaign(
                 election.CampaignRequest(name=self._election, lease=grant.id, value=node_id.encode()),
             ))
@@ -145,13 +148,14 @@ class EtcdPlayback:
             ownership = (await candidacy).leader
             if not ownership.key or ownership.rev <= 0:
                 raise RuntimeError("etcd did not return an election key")
+            if keeper.done():
+                return
+            self._ownership = ownership
+            self._ownership_index = idx
             await self._guarded_put(
                 channel, ownership, self._leader_key,
                 {"node_id": node_id, "generation": ownership.rev}, lease=grant.id,
             )
-            if not keeper.done():
-                self._ownership = ownership
-                self._ownership_index = idx
             await keeper
         finally:
             self._ownership = None
