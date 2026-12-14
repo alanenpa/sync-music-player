@@ -282,6 +282,12 @@ def main():
                 # Learners may reject membership RPCs. Promote through an existing voter.
                 return control.promote_local(endpoint, peer_url)
 
+        if had_wal:
+            print(
+                f"Waiting for etcd quorum to restart {args.id} "
+                "(start another voter if this is a multi-node cluster)...",
+                flush=True,
+            )
         control.wait_for(endpoint, finish_join, process=member)
         promoted = True
         members = control.wait_for(client, lambda: control.call(client, "member", "list")["members"],

@@ -48,7 +48,7 @@ New nodes join automatically as learners (non-voting members) and become voters 
 
 ## Restart or start fresh
 
-`quit` or `exit` stops both the player and its etcd process. Restart with the same ID, ports, and data directory to rejoin as the same voter.
+`quit` or `exit` stops both the player and its etcd process. Restart with the same ID, ports, and data directory to rejoin as the same voter. When restarting a saved multi-node cluster, start at least a quorum of voters (for example, two of the three terminals) instead of waiting for the first node's prompt; waiting for the seed's prompt applies only when bootstrapping with `--fresh`.
 
 For a fresh local demo, stop the old launchers and run the seed with `--fresh`:
 
