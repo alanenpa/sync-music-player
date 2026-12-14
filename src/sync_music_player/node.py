@@ -218,6 +218,9 @@ class MusicSyncNode:
 
         if not self.clock.synced:
             await self._sync_clock(only_if_unsynced=True)
+            if generation != self.leader_generation:
+                logging.info("Skipping play from old leadership: etcd revision=%s", revision)
+                return
             if not self.clock.synced:
                 logging.warning(f"Skipping etcd playback: no clock offset from {self.leader_id}")
                 return
