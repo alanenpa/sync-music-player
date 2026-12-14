@@ -5,14 +5,17 @@ import time
 
 import grpc
 
+from sync_music_player.config import (
+    ETCD_CHANNEL_OPTIONS,
+    ETCD_LEASE_TTL,
+    ETCD_MEMBERLIST_TIMEOUT,
+    ETCD_REVOKE_TIMEOUT,
+    ETCD_RPC_TIMEOUT,
+)
 from sync_music_player.rpc.generated import etcd_election_pb2 as election
 from sync_music_player.rpc.generated import etcd_election_pb2_grpc as election_rpc
 from sync_music_player.rpc.generated import etcd_playback_pb2 as pb
 from sync_music_player.rpc.generated import etcd_playback_pb2_grpc as rpc
-
-
-DEFAULT_KEY = "/sync-player/playback/current"
-LEASE_TTL = 6
 
 
 class EtcdPlayback:
@@ -36,20 +39,12 @@ class EtcdPlayback:
 
     @staticmethod
     def _make_channel(endpoint):
-        return grpc.aio.insecure_channel(
-            endpoint,
-            options=(
-                ("grpc.keepalive_time_ms", 30_000),
-                ("grpc.initial_reconnect_backoff_ms", 500),
-                ("grpc.min_reconnect_backoff_ms", 500),
-                ("grpc.max_reconnect_backoff_ms", 1_000),
-            ),
-        )
+        return grpc.aio.insecure_channel(endpoint, options=ETCD_CHANNEL_OPTIONS)
 
     async def _refresh_endpoints(self, channel):
         try:
             response = await rpc.ClusterStub(channel).MemberList(
-                pb.MemberListRequest(linearizable=False), timeout=2,
+                pb.MemberListRequest(linearizable=False), timeout=ETCD_MEMBERLIST_TIMEOUT,
             )
         except grpc.aio.AioRpcError:
             return
@@ -75,7 +70,7 @@ class EtcdPlayback:
                 key=key, value=json.dumps(value).encode(), lease=lease,
             ))],
         )
-        return await rpc.KVStub(channel).Txn(request, timeout=3)
+        return await rpc.KVStub(channel).Txn(request, timeout=ETCD_RPC_TIMEOUT)
 
     async def _guarded_put(self, channel, ownership, key, value, *, lease=0):
         response = await self._put_if_created_at(
@@ -140,7 +135,7 @@ class EtcdPlayback:
     async def _campaign(self, idx, node_id, address):
         channel = self._channels[idx]
         leases = rpc.LeaseStub(channel)
-        grant = await leases.LeaseGrant(pb.LeaseGrantRequest(ttl=LEASE_TTL), timeout=3)
+        grant = await leases.LeaseGrant(pb.LeaseGrantRequest(ttl=ETCD_LEASE_TTL), timeout=ETCD_RPC_TIMEOUT)
         if grant.id == 0 or grant.ttl <= 0:
             raise RuntimeError("etcd did not grant an election lease")
         keeper = asyncio.create_task(self._keep_alive(grant.id, grant.ttl, idx))
@@ -187,7 +182,7 @@ class EtcdPlayback:
                 ridx = (revoke_start + offset) % len(self._channels)
                 try:
                     await rpc.LeaseStub(self._channels[ridx]).LeaseRevoke(
-                        pb.LeaseRevokeRequest(id=grant.id), timeout=1,
+                        pb.LeaseRevokeRequest(id=grant.id), timeout=ETCD_REVOKE_TIMEOUT,
                     )
                     break
                 except grpc.aio.AioRpcError as exc:
@@ -231,7 +226,7 @@ class EtcdPlayback:
             try:
                 # Read current state, then watch from the next revision.
                 snapshot = await rpc.KVStub(channel).Range(
-                    pb.RangeRequest(key=self._key, range_end=self._range_end), timeout=3,
+                    pb.RangeRequest(key=self._key, range_end=self._range_end), timeout=ETCD_RPC_TIMEOUT,
                 )
                 await self._refresh_endpoints(channel)
                 values = {entry.key: entry for entry in snapshot.kvs}

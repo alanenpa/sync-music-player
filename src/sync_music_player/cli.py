@@ -2,17 +2,20 @@ from argparse import ArgumentParser
 import asyncio
 from contextlib import contextmanager
 import logging
-from pathlib import Path
 import signal
 import sys
 import threading
 import time
 
 from sync_music_player.audio import list_tracks
-from sync_music_player.etcd_playback import DEFAULT_KEY
-from sync_music_player.node import DEFAULT_LEAD_TIME, DEFAULT_SYNC_INTERVAL, MusicSyncNode
-
-MAX_TRACK_SUGGESTIONS = 5
+from sync_music_player.config import (
+    DEFAULT_ETCD_KEY,
+    DEFAULT_LEAD_TIME,
+    DEFAULT_LOGS_DIR,
+    DEFAULT_SYNC_INTERVAL,
+    MAX_TRACK_SUGGESTIONS,
+)
+from sync_music_player.node import MusicSyncNode
 
 
 def _start_input_reader(loop, prompt):
@@ -185,12 +188,17 @@ def _build_parser():
     parser.add_argument("--listen", required=True, help="Listen address for direct clock sync and peer health checks.")
     parser.add_argument("--advertise", help="Reachable player address to register in etcd (defaults to --listen).")
     parser.add_argument("--etcd-endpoints", required=True, nargs="+", metavar="HOST:PORT", help="etcd v3 client endpoints.")
-    parser.add_argument("--etcd-key", default=DEFAULT_KEY, help="Shared etcd key for this playback group.")
+    parser.add_argument("--etcd-key", default=DEFAULT_ETCD_KEY, help="Shared etcd key for this playback group.")
     parser.add_argument("--no-audio", action="store_true", help="Disable pygame audio initialization.")
     parser.add_argument("--audio-latency-ms", type=float, default=0.0, help="Local audio output latency in milliseconds.")
-    parser.add_argument("--lead-time", type=float, default=DEFAULT_LEAD_TIME, help="Seconds before playback starts (default: 5).")
-    parser.add_argument("--sync-interval", type=float, default=DEFAULT_SYNC_INTERVAL,
-                        help="Seconds between clock sync rounds (default: 5).")
+    parser.add_argument(
+        "--lead-time", type=float, default=DEFAULT_LEAD_TIME,
+        help=f"Seconds before playback starts (default: {DEFAULT_LEAD_TIME:g}).",
+    )
+    parser.add_argument(
+        "--sync-interval", type=float, default=DEFAULT_SYNC_INTERVAL,
+        help=f"Seconds between clock sync rounds (default: {DEFAULT_SYNC_INTERVAL:g}).",
+    )
     return parser
 
 
@@ -208,8 +216,8 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
 
-    Path("logs").mkdir(exist_ok=True)
-    log_path = Path("logs") / f"{node.node_id}.log"
+    DEFAULT_LOGS_DIR.mkdir(exist_ok=True)
+    log_path = DEFAULT_LOGS_DIR / f"{node.node_id}.log"
     logging.basicConfig(
         filename=log_path,
         level=logging.INFO,

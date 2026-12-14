@@ -8,12 +8,10 @@ from urllib.parse import urlsplit
 import grpc
 
 from sync_music_player.audio import AudioPlayer, resolve_track, validate_track_name
-from sync_music_player.clock import ClockSync, DEFAULT_SYNC_INTERVAL
-from sync_music_player.etcd_playback import DEFAULT_KEY, EtcdPlayback
+from sync_music_player.clock import ClockSync
+from sync_music_player.config import DEFAULT_ETCD_KEY, DEFAULT_LEAD_TIME, DEFAULT_SYNC_INTERVAL
+from sync_music_player.etcd_playback import EtcdPlayback
 from sync_music_player.rpc import RpcClient, RpcServer
-
-
-DEFAULT_LEAD_TIME = 5.0
 
 
 def _parse_playback_command(value):
@@ -41,7 +39,7 @@ def _parse_playback_command(value):
 class MusicSyncNode:
     def __init__(
         self, node_id, listen_address, *, etcd_endpoints, advertise_address=None,
-        no_audio=False, lead_time=DEFAULT_LEAD_TIME, etcd_key=DEFAULT_KEY,
+        no_audio=False, lead_time=DEFAULT_LEAD_TIME, etcd_key=DEFAULT_ETCD_KEY,
         sync_interval=DEFAULT_SYNC_INTERVAL, audio_latency_s=0.0,
     ):
         if not isinstance(node_id, str):

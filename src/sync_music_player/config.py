@@ -1,0 +1,45 @@
+"""Centralized default constants for sync-music-player."""
+
+from pathlib import Path
+
+DEFAULT_TRACKS_DIR = Path("tracks")
+DEFAULT_LOGS_DIR = Path("logs")
+DEFAULT_ETCD_KEY = "/sync-player/playback/current"
+
+DEFAULT_ETCD_CLIENT_PORT = 2379
+DEFAULT_ETCD_PEER_PORT = 2380
+DEFAULT_PLAYER_PORT = 6000
+LAUNCHER_STARTUP_TIMEOUT = 60
+
+DEFAULT_LEAD_TIME = 5.0
+DEFAULT_SYNC_INTERVAL = 5.0
+
+CLOCK_DRIFT_PPM = 50e-6
+CLOCK_SAMPLES_PER_ROUND = 8
+CLOCK_WINDOW_ROUNDS = 8
+CLOCK_PING_GAP_S = 0.02
+CLOCK_OFFSET_JUMP_S = 1.0
+CLOCK_MAX_AGE_MARGIN_S = 10.0
+
+ETCD_LEASE_TTL = 6
+ETCD_RPC_TIMEOUT = 3
+ETCD_MEMBERLIST_TIMEOUT = 2
+ETCD_REVOKE_TIMEOUT = 1
+ETCD_CHANNEL_OPTIONS = (
+    ("grpc.keepalive_time_ms", 30_000),
+    ("grpc.initial_reconnect_backoff_ms", 500),
+    ("grpc.min_reconnect_backoff_ms", 500),
+    ("grpc.max_reconnect_backoff_ms", 1_000),
+)
+
+PEER_RPC_TIMEOUT = 2.0
+PEER_PING_TIMEOUT = 1.0
+PEER_SERVER_STOP_GRACE = 1
+
+AUDIO_FREQUENCY = 44100
+AUDIO_SIZE = -16
+AUDIO_CHANNELS = 2
+AUDIO_BUFFER = 512
+AUDIO_SEEK_THRESHOLD_S = 0.02
+
+MAX_TRACK_SUGGESTIONS = 5

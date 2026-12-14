@@ -3,15 +3,22 @@ import logging
 import time
 from collections import deque
 
-DRIFT_PPM = 50e-6
-DEFAULT_SYNC_INTERVAL = 5.0
+from sync_music_player.config import (
+    CLOCK_DRIFT_PPM,
+    CLOCK_MAX_AGE_MARGIN_S,
+    CLOCK_OFFSET_JUMP_S,
+    CLOCK_PING_GAP_S,
+    CLOCK_SAMPLES_PER_ROUND,
+    CLOCK_WINDOW_ROUNDS,
+    DEFAULT_SYNC_INTERVAL,
+)
 
 
 class ClockSync:
     """Estimate the leader's monotonic clock offset from low-RTT ping samples."""
 
     def __init__(
-        self, is_reference=False, samples_per_round=8, window_rounds=8,
+        self, is_reference=False, samples_per_round=CLOCK_SAMPLES_PER_ROUND, window_rounds=CLOCK_WINDOW_ROUNDS,
         sync_interval=DEFAULT_SYNC_INTERVAL, max_age_s=None,
     ):
         self.offset_s = 0.0
@@ -20,7 +27,7 @@ class ClockSync:
         self._is_reference = is_reference  # leader's own clock is a reference clock
         self._sample_time_s = None
         self._samples_per_round = samples_per_round
-        self._max_age_s = max_age_s if max_age_s is not None else window_rounds * sync_interval + 10.0
+        self._max_age_s = max_age_s if max_age_s is not None else window_rounds * sync_interval + CLOCK_MAX_AGE_MARGIN_S
         self._window = deque(maxlen=window_rounds)   # (local_time, rtt, offset)
 
     @property
@@ -36,7 +43,7 @@ class ClockSync:
         """Offset's estimated worst error (~rtt/2 plus accumulated clock drift)."""
         if self.last_rtt_s is None or self._sample_time_s is None:
             return None
-        return self.last_rtt_s / 2.0 + DRIFT_PPM * max(time.monotonic() - self._sample_time_s, 0.0)
+        return self.last_rtt_s / 2.0 + CLOCK_DRIFT_PPM * max(time.monotonic() - self._sample_time_s, 0.0)
 
     async def sync(self, client, peer_id, peer_addr, sender_id):
         best = None
@@ -54,14 +61,14 @@ class ClockSync:
             offset = ((t1 - t0) + (t2 - t3)) / 2.0      # leader - own
             if best is None or rtt < best[1]:
                 best = (t3, rtt, offset)                # the smallest RTT of the round
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(CLOCK_PING_GAP_S)
 
         if best is None:
             return
 
         # A large offset jump can indicate that the leader host rebooted.
-        if self._window and abs(best[2] - self.offset_s) > 1.0:
-            logging.warning("Offset jumped over 1 s, discarding old samples")
+        if self._window and abs(best[2] - self.offset_s) > CLOCK_OFFSET_JUMP_S:
+            logging.warning(f"Offset jumped over {CLOCK_OFFSET_JUMP_S:g} s, discarding old samples")
             self._window.clear()
         self._window.append(best)
 
@@ -70,7 +77,7 @@ class ClockSync:
 
         def score(sample):
             t, rtt, _ = sample
-            return rtt / 2.0 + DRIFT_PPM * (now - t)
+            return rtt / 2.0 + CLOCK_DRIFT_PPM * (now - t)
         fresh = [s for s in self._window if now - s[0] <= self._max_age_s] or [best]
         sample = min(fresh, key=score)
         sample_time, rtt, offset = sample

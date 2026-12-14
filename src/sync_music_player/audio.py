@@ -6,7 +6,14 @@ from pathlib import Path
 
 import pygame
 
-DEFAULT_TRACKS_DIR = Path("tracks")
+from sync_music_player.config import (
+    AUDIO_BUFFER,
+    AUDIO_CHANNELS,
+    AUDIO_FREQUENCY,
+    AUDIO_SEEK_THRESHOLD_S,
+    AUDIO_SIZE,
+    DEFAULT_TRACKS_DIR,
+)
 
 
 def validate_track_name(track_name):
@@ -56,7 +63,7 @@ class AudioPlayer:
         if self._no_audio or self._mixer_initialized:
             return
         try:
-            pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
+            pygame.mixer.init(frequency=AUDIO_FREQUENCY, size=AUDIO_SIZE, channels=AUDIO_CHANNELS, buffer=AUDIO_BUFFER)
             self._mixer_initialized = True
             logging.info(f"Initialized pygame.mixer: {pygame.mixer.get_init()}")
         except pygame.error as exc:
@@ -107,7 +114,7 @@ class AudioPlayer:
             if self._mixer_initialized:
                 pygame.mixer.music.load(io.BytesIO(data), track_path.name)
                 late_s = max(time.monotonic() - deadline, 0.0)
-                if late_s > 0.02:
+                if late_s > AUDIO_SEEK_THRESHOLD_S:
                     pygame.mixer.music.play(start=late_s)
                 else:
                     pygame.mixer.music.play()

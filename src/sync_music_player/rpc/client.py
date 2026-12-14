@@ -3,11 +3,12 @@ import time
 
 import grpc
 
+from sync_music_player.config import PEER_PING_TIMEOUT, PEER_RPC_TIMEOUT
 from sync_music_player.rpc.generated import node_pb2, node_pb2_grpc
 
 
 class RpcClient:
-    def __init__(self, timeout=2.0):
+    def __init__(self, timeout=PEER_RPC_TIMEOUT):
         self.timeout = timeout
         self._channels = {}
 
@@ -39,7 +40,7 @@ class RpcClient:
             peer_address,
             stub.Ping(
                 node_pb2.PingRequest(sender_id=sender_id, client_send_time=t0),
-                timeout=min(self.timeout, 1.0),
+                timeout=min(self.timeout, PEER_PING_TIMEOUT),
             ),
         )
         t3 = time.monotonic()

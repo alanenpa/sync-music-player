@@ -14,9 +14,15 @@ import tempfile
 import time
 import tomllib
 
+from sync_music_player.config import (
+    DEFAULT_ETCD_CLIENT_PORT,
+    DEFAULT_ETCD_PEER_PORT,
+    DEFAULT_LOGS_DIR,
+    DEFAULT_PLAYER_PORT,
+    LAUNCHER_STARTUP_TIMEOUT,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
-STARTUP_TIMEOUT = 60
 
 
 def parse_address(value):
@@ -91,7 +97,7 @@ class EtcdControl:
         return json.loads(result.stdout)
 
     def wait_for(self, endpoint, operation, *, process=None):
-        deadline = time.monotonic() + STARTUP_TIMEOUT
+        deadline = time.monotonic() + LAUNCHER_STARTUP_TIMEOUT
         last_error = None
         while time.monotonic() < deadline:
             if process is not None and process.poll() is not None:
@@ -164,9 +170,12 @@ def main():
     parser.add_argument("--id", required=True, help="Unique node ID. The configured seed ID creates the cluster.")
     parser.add_argument("--join", help="Override the existing etcd endpoint used to join.")
     parser.add_argument("--host", help="Override the local advertised IPv4 address or host name.")
-    parser.add_argument("--client-port", type=int, help="Defaults to the seed's configured port or 2379.")
-    parser.add_argument("--peer-port", type=int, default=2380)
-    parser.add_argument("--player-port", type=int, default=6000)
+    parser.add_argument(
+        "--client-port", type=int,
+        help=f"Defaults to the seed's configured port or {DEFAULT_ETCD_CLIENT_PORT}.",
+    )
+    parser.add_argument("--peer-port", type=int, default=DEFAULT_ETCD_PEER_PORT)
+    parser.add_argument("--player-port", type=int, default=DEFAULT_PLAYER_PORT)
     data = parser.add_mutually_exclusive_group()
     data.add_argument("--data-root", type=Path, help="Override the saved local demo or default data directory.")
     data.add_argument("--fresh", action="store_true", help="Create a new local demo data directory on the seed.")
@@ -191,7 +200,7 @@ def main():
             raise ValueError("Use a reachable IPv4 address or host name, not a wildcard address.")
         client_port = args.client_port
         if client_port is None:
-            client_port = seed_port if bootstrap else 2379
+            client_port = seed_port if bootstrap else DEFAULT_ETCD_CLIENT_PORT
         if bootstrap and (host != seed_host or client_port != seed_port):
             raise ValueError("The seed's advertised host and client port must match seed_endpoint.")
         client, peer, player_address = (
@@ -222,7 +231,7 @@ def main():
     signal.signal(signal.SIGTERM, interrupt)
     member = player = data_dir = expected_member = None
     had_wal = added_learner = promoted = False
-    log_path = ROOT / "logs" / f"etcd-{args.id}.log"
+    log_path = ROOT / DEFAULT_LOGS_DIR / f"etcd-{args.id}.log"
     log_path.parent.mkdir(exist_ok=True)
     try:
         check_local_ports((client, peer, player_address))
