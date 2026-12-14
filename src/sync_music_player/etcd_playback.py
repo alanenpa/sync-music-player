@@ -40,6 +40,7 @@ class EtcdPlayback:
         self._endpoint_index = 0
         self.watching_endpoint = None
         self._ownership = None
+        self._ownership_index = None
         self.players = {}
 
     @property
@@ -67,10 +68,22 @@ class EtcdPlayback:
         ownership = self._ownership
         if ownership is None or ownership.rev != generation:
             raise PermissionError("Playback leadership was lost.")
+        start_index = self._ownership_index if self._ownership_index is not None else self._endpoint_index
         # A failed RPC can leave the outcome unknown. Avoid replaying an older intent.
-        return await self._guarded_put(
-            self._channels[self._endpoint_index], ownership, self._key, command,
-        )
+        for offset in range(len(self._channels)):
+            idx = (start_index + offset) % len(self._channels)
+            try:
+                revision = await self._guarded_put(self._channels[idx], ownership, self._key, command)
+                self._ownership_index = idx
+                return revision
+            except PermissionError:
+                if self._ownership is ownership:
+                    self._ownership = None
+                    self._ownership_index = None
+                raise
+            except grpc.aio.AioRpcError as exc:
+                if exc.code() != grpc.StatusCode.UNAVAILABLE or offset == len(self._channels) - 1:
+                    raise
 
     async def _keep_alive(self, leases, lease_id, ttl):
         stream = leases.LeaseKeepAlive()
@@ -88,7 +101,8 @@ class EtcdPlayback:
         finally:
             stream.cancel()
 
-    async def _campaign(self, channel, node_id, address):
+    async def _campaign(self, idx, node_id, address):
+        channel = self._channels[idx]
         leases = rpc.LeaseStub(channel)
         grant = await leases.LeaseGrant(pb.LeaseGrantRequest(ttl=LEASE_TTL), timeout=3)
         if grant.id == 0 or grant.ttl <= 0:
@@ -118,9 +132,11 @@ class EtcdPlayback:
             )
             if not keeper.done():
                 self._ownership = ownership
+                self._ownership_index = idx
             await keeper
         finally:
             self._ownership = None
+            self._ownership_index = None
             keeper.cancel()
             if candidacy is not None:
                 candidacy.cancel()
@@ -137,7 +153,7 @@ class EtcdPlayback:
         idx = 0
         while True:
             try:
-                await self._campaign(self._channels[idx], node_id, address)
+                await self._campaign(idx, node_id, address)
             except asyncio.CancelledError:
                 raise
             except (grpc.aio.AioRpcError, TimeoutError, PermissionError, RuntimeError, asyncio.InvalidStateError) as exc:
