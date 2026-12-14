@@ -24,24 +24,43 @@ class EtcdPlayback:
         # Watch instructions, leadership, and player registrations in revision order.
         self._range_end = self._key + b"/players0"
         self._election = self._key + b"/voters"
-        self._endpoints = endpoints
-        self._channels = [
-            grpc.aio.insecure_channel(
-                endpoint,
-                options=(
-                    ("grpc.keepalive_time_ms", 30_000),
-                    ("grpc.initial_reconnect_backoff_ms", 500),
-                    ("grpc.min_reconnect_backoff_ms", 500),
-                    ("grpc.max_reconnect_backoff_ms", 1_000),
-                ),
-            )
-            for endpoint in endpoints
-        ]
+        self._endpoints = list(endpoints)
+        self._channels = [self._make_channel(endpoint) for endpoint in self._endpoints]
         self._endpoint_index = 0
         self.watching_endpoint = None
         self._ownership = None
         self._ownership_index = None
         self.players = {}
+
+    @staticmethod
+    def _make_channel(endpoint):
+        return grpc.aio.insecure_channel(
+            endpoint,
+            options=(
+                ("grpc.keepalive_time_ms", 30_000),
+                ("grpc.initial_reconnect_backoff_ms", 500),
+                ("grpc.min_reconnect_backoff_ms", 500),
+                ("grpc.max_reconnect_backoff_ms", 1_000),
+            ),
+        )
+
+    async def _refresh_endpoints(self, channel):
+        try:
+            response = await rpc.ClusterStub(channel).MemberList(
+                pb.MemberListRequest(linearizable=False), timeout=2,
+            )
+        except grpc.aio.AioRpcError:
+            return
+        for member in response.members:
+            if member.isLearner:
+                continue
+            for url in member.clientURLs:
+                if url.startswith("http://"):
+                    endpoint = url.removeprefix("http://")
+                    if endpoint and endpoint not in self._endpoints:
+                        self._endpoints.append(endpoint)
+                        self._channels.append(self._make_channel(endpoint))
+                        logging.info("Discovered etcd endpoint: %s", endpoint)
 
     @property
     def leadership_generation(self):
@@ -187,6 +206,7 @@ class EtcdPlayback:
                 snapshot = await rpc.KVStub(channel).Range(
                     pb.RangeRequest(key=self._key, range_end=self._range_end), timeout=3,
                 )
+                await self._refresh_endpoints(channel)
                 values = {entry.key: entry for entry in snapshot.kvs}
                 self.players.clear()
                 for key, entry in values.items():
@@ -218,6 +238,8 @@ class EtcdPlayback:
                                 await observe_leader(value)
                             elif event.kv.key.startswith(self._players_prefix):
                                 self._apply_registration(event.kv.key, value)
+                                if not deleted:
+                                    await self._refresh_endpoints(channel)
                             elif event.kv.key == self._key:
                                 await apply_playback(value, revision=event.kv.mod_revision)
                                 last_revision = 0 if deleted else event.kv.mod_revision

@@ -18,6 +18,10 @@ service Lease {
   rpc LeaseKeepAlive(stream LeaseKeepAliveRequest) returns (stream LeaseKeepAliveResponse);
 }
 
+service Cluster {
+  rpc MemberList(MemberListRequest) returns (MemberListResponse);
+}
+
 message ResponseHeader {
   int64 revision = 3;
 }
@@ -115,4 +119,17 @@ message LeaseKeepAliveRequest {
 
 message LeaseKeepAliveResponse {
   int64 ttl = 3;
+}
+
+message MemberListRequest {
+  bool linearizable = 1;
+}
+
+message Member {
+  repeated string clientURLs = 4;
+  bool isLearner = 5;
+}
+
+message MemberListResponse {
+  repeated Member members = 2;
 }
